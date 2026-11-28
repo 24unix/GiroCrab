@@ -11646,13 +11646,13 @@
         }
       }
     },
-    "Der gewählte Sync-Ordner „%@“ ist gerade nicht erreichbar. GiroCrab versucht es beim nächsten Sync erneut. Gibt es den Ordner nicht mehr, wählen Sie ihn mit „Ordner wählen …“ neu aus." : {
+    "Der gewählte Sync-Ordner „%@“ ist gerade nicht erreichbar. GiroCrab versucht es beim nächsten Sync erneut. Wurde der Ordner gelöscht, wählen Sie mit „Ordner wählen …“ einen anderen oder neu angelegten aus." : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The chosen sync folder “%@” can't be reached right now. GiroCrab will try again on the next sync. If the folder no longer exists, choose it again with “Choose Folder …”."
+            "value" : "The chosen sync folder “%@” can't be reached right now. GiroCrab will try again on the next sync. If the folder was deleted, choose another or a newly created one with “Choose Folder …”."
           }
         }
       }

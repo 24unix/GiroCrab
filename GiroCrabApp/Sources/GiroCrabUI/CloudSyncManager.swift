@@ -260,7 +260,7 @@ public final class CloudSyncManager {
         } catch {
             lastError = error.localizedDescription
             folderAccessDenied = Self.isFolderAccessError(error)
-            // Cleared by the next run that reaches the folder (#1703).
+            // Cleared by the next run that can read the folder (#1703).
             pickedFolderError = folderChosen && Self.isPickedFolderError(error) ? lastError : nil
         }
         return true
@@ -508,19 +508,24 @@ public final class CloudSyncManager {
             }
             return
         }
-        if let shown = pickedFolderError {
-            if lastError == shown { lastError = nil }
-            pickedFolderError = nil
-        }
         autoBusy = true
         defer { autoBusy = false; release() }
         let folder = SyncFolder(dir: dir, deviceID: deviceID)
+        let tracked = pickedFolderError
         if let e = await Task.detached(operation: { folder.accessError() }).value {
-            lastError = Self.folderAccessError(dir, e).localizedDescription
-            folderAccessDenied = true
+            let message = Self.folderAccessError(dir, e).localizedDescription
+            if lastError != message { lastError = message }
+            if !folderAccessDenied { folderAccessDenied = true }
+            if folderChosen { pickedFolderError = message }
             return
         }
-        folderAccessDenied = false
+        if folderAccessDenied { folderAccessDenied = false }
+        // The picked folder can be read again: its message goes, any other stays (#1703).
+        // Only the one tracked before the check, in case a manual sync ran meanwhile.
+        if let shown = tracked, pickedFolderError == shown {
+            if lastError == shown { lastError = nil }
+            pickedFolderError = nil
+        }
         let seen = self.seen
         let skip = seen.merging(failed) { $1 }
         let count = vault.changeCount()
@@ -603,7 +608,7 @@ public final class CloudSyncManager {
     /// not ready yet, or the folder was moved or deleted. Not a permission problem.
     nonisolated static func folderUnreachableError(_ dir: URL?) -> NSError {
         let name = dir?.lastPathComponent ?? "…"
-        let message = String(localized: "Der gewählte Sync-Ordner „\(name)“ ist gerade nicht erreichbar. GiroCrab versucht es beim nächsten Sync erneut. Gibt es den Ordner nicht mehr, wählen Sie ihn mit „Ordner wählen …“ neu aus.")
+        let message = String(localized: "Der gewählte Sync-Ordner „\(name)“ ist gerade nicht erreichbar. GiroCrab versucht es beim nächsten Sync erneut. Wurde der Ordner gelöscht, wählen Sie mit „Ordner wählen …“ einen anderen oder neu angelegten aus.")
         return NSError(domain: "CloudSync", code: 5, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
