@@ -35,6 +35,8 @@ public final class CloudSyncManager {
     @ObservationIgnored private var folderOverride: URL?
     /// The picked-folder error last shown (#1703), cleared once the folder is usable again.
     @ObservationIgnored private var pickedFolderError: String?
+    /// Counts the failures a manual sync showed, so an automatic run that ends later leaves them on screen.
+    @ObservationIgnored private var manualFailures = 0
 
     public var isEnabled: Bool {
         didSet {
@@ -262,6 +264,7 @@ public final class CloudSyncManager {
             folderAccessDenied = Self.isFolderAccessError(error)
             // Cleared by the next run that can read the folder (#1703).
             pickedFolderError = folderChosen && Self.isPickedFolderError(error) ? lastError : nil
+            manualFailures += 1
         }
         return true
     }
@@ -512,6 +515,7 @@ public final class CloudSyncManager {
         defer { autoBusy = false; release() }
         let folder = SyncFolder(dir: dir, deviceID: deviceID)
         let tracked = pickedFolderError
+        let failures = manualFailures
         if let e = await Task.detached(operation: { folder.accessError() }).value {
             let message = Self.folderAccessError(dir, e).localizedDescription
             if lastError != message { lastError = message }
@@ -519,12 +523,14 @@ public final class CloudSyncManager {
             if folderChosen { pickedFolderError = message }
             return
         }
-        if folderAccessDenied { folderAccessDenied = false }
-        // The picked folder can be read again: its message goes, any other stays (#1703).
-        // Only the one tracked before the check, in case a manual sync ran meanwhile.
-        if let shown = tracked, pickedFolderError == shown {
-            if lastError == shown { lastError = nil }
-            pickedFolderError = nil
+        // The picked folder can be read again: its message goes, any other stays (#1703),
+        // unless a manual sync failed while this check ran.
+        if manualFailures == failures {
+            if folderAccessDenied { folderAccessDenied = false }
+            if let shown = tracked, pickedFolderError == shown {
+                if lastError == shown { lastError = nil }
+                pickedFolderError = nil
+            }
         }
         let seen = self.seen
         let skip = seen.merging(failed) { $1 }
