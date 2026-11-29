@@ -1594,7 +1594,6 @@ pub fn remove_quicklook_files() {
     }
 }
 
-/// `AppModel.makeDemoVault`: throw-away vault in the temp dir with fixed key.
 /// (developer) GIROCRAB_DEMO_VAULT=<file>: a ready demo vault (e.g. 30k bookings from
 /// `OUT=<file> cargo run --release --example category_perf`) opened as is, for profiling.
 /// AppModel.swift reads it only in openDemoVault (`--demo-seed`, „Demo anzeigen“, the end of the
@@ -1629,12 +1628,14 @@ fn fresh_demo_path(setting: Option<&str>) -> std::path::PathBuf {
     }
 }
 
+/// `AppModel.makeDemoVault`: throw-away vault in the temp dir with fixed key.
 fn open_demo(fresh: bool) -> R {
+    // a missing prepared vault is refused before anything is stopped: the own vault stays as it was
+    let setting = std::env::var("GIROCRAB_DEMO_VAULT").ok();
+    let prepared = prepared_demo_vault(setting.clone(), fresh)?;
     // the socket never serves the demo (AppModel+LocalApi.swift › localApiTarget)
     crate::local_api::stop();
     remove_quicklook_files();
-    let setting = std::env::var("GIROCRAB_DEMO_VAULT").ok();
-    let prepared = prepared_demo_vault(setting.clone(), fresh)?;
     let path = fresh_demo_path(setting.as_deref());
     if prepared.is_none() {
         for suffix in ["", "-wal", "-shm"] {
@@ -3939,7 +3940,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// GIROCRAB_DEMO_VAULT (#2148): only where the Mac reads it, and never as a new empty vault.
+    /// A fresh demo is never made in the file GIROCRAB_DEMO_VAULT names (it would be deleted).
     #[test]
     fn a_fresh_demo_never_replaces_the_prepared_vault() {
         let usual = std::env::temp_dir().join("GiroCrab-Demo.girocrab");
@@ -3954,6 +3955,7 @@ mod tests {
         assert_eq!(named.parent(), usual.parent());
     }
 
+    /// GIROCRAB_DEMO_VAULT (#2148): only where the Mac reads it, and never as a new empty vault.
     #[test]
     fn prepared_demo_vault_only_when_asked_and_present() {
         let file = std::env::temp_dir().join(format!(
