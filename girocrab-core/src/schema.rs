@@ -75,6 +75,8 @@
 //!   booking merges and MoneyMoney twin folding.
 //! - 46: crypto holdings (#1836): `crypto_positions` (merged by uuid) and
 //!   `crypto_prices` (the last EUR price per ticker).
+//! - 47: sync stamps for the account kind and owner (#2164): `accounts.kind_ms` and
+//!   `owner_ms`; 0 = no user edit yet, so any edit from another device wins.
 //!
 //! Schema changes are a new step at the end of [`STEPS`]; never edit an
 //! existing step. After a bump, run
@@ -137,6 +139,7 @@ const STEPS: &[Step] = &[
     Step::Sql(""), // 44: offline-loan compatibility fence
     Step::Hook(crate::offline::loan_payments::migrate), // 45: mirrored payments retain their source
     Step::Sql(crate::crypto::SCHEMA), // 46: crypto holdings (#1836)
+    Step::Hook(account_kind_owner_stamps), // 47 (#2164)
 ];
 
 /// Step 41 (#714): `transactions.date_ms`, the edit stamp of a manual booking's date.
@@ -1020,6 +1023,20 @@ fn account_bank_label(conn: &Connection) -> CoreResult<()> {
     Ok(())
 }
 
+/// Step 47 (#2164): edit stamps for the account kind and owner, so a change
+/// on one device reaches the others (the newer edit wins). Idempotent like
+/// the other column steps.
+fn account_kind_owner_stamps(conn: &Connection) -> CoreResult<()> {
+    for col in ["kind_ms", "owner_ms"] {
+        if !has_column(conn, "main", "accounts", col)? {
+            conn.execute_batch(&format!(
+                "ALTER TABLE accounts ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0;"
+            ))?;
+        }
+    }
+    Ok(())
+}
+
 /// Step 39 (#1716): when an account was last fetched on its own ("<Konto>
 /// abrufen"). The login's `last_sync_unix` stays as it is then, so the other
 /// accounts do not count as fresh; the account shows the later of the two.
@@ -1252,7 +1269,7 @@ mod tests {
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
         assert_eq!(v, SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 46);
+        assert_eq!(SCHEMA_VERSION, 47);
     }
 
     /// #998: what the MoneyMoney import archived from `cancel_tsp` is active again and noted for

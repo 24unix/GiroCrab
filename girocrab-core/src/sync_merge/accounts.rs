@@ -356,3 +356,56 @@ pub(crate) fn merge_accounts(
     }
     Ok((acc_map, inserted))
 }
+
+/// Kind and owner of the accounts both vaults know (#2164): the newer edit
+/// wins, an equal stamp the larger value, so both sides end up identical.
+/// Inserted accounts brought both values with them and take the stamps too.
+/// Runs after bookings, depot values, Sachwerte and loans are merged: a new
+/// kind moves the account into its section and revalues it like a local edit.
+/// Returns the number of accounts changed.
+pub(crate) fn merge_kind_and_owner(
+    conn: &Connection,
+    acc_map: &HashMap<i64, i64>,
+    inserted: &HashSet<i64>,
+) -> CoreResult<u32> {
+    // includes soft-deleted rows, like the other account fields
+    let rows: Vec<(i64, String, i64, String, i64)> = conn
+        .prepare("SELECT id, kind, kind_ms, owner, owner_ms FROM other.accounts")?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut changed = 0u32;
+    for (oid, kind, kind_ms, owner, owner_ms) in rows {
+        let Some(&id) = acc_map.get(&oid) else {
+            continue;
+        };
+        let fresh = inserted.contains(&id);
+        changed += conn.execute(
+            "UPDATE accounts SET owner = ?2, owner_ms = ?3
+              WHERE id = ?1 AND (owner IS NOT ?2 OR owner_ms <> ?3)
+                AND (?4 OR owner_ms < ?3 OR (owner_ms = ?3 AND owner < ?2))",
+            params![id, owner, owner_ms, fresh],
+        )? as u32;
+        let (mine, mine_ms): (String, i64) = conn.query_row(
+            "SELECT kind, kind_ms FROM accounts WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let wins = fresh || kind_ms > mine_ms || (kind_ms == mine_ms && kind > mine);
+        if !wins || (kind == mine && kind_ms == mine_ms) {
+            continue;
+        }
+        if kind == mine {
+            conn.execute(
+                "UPDATE accounts SET kind_ms = ?2 WHERE id = ?1",
+                params![id, kind_ms],
+            )?;
+        } else {
+            let kind = crate::models::AccountKind::from_str(&kind);
+            crate::vault::Vault::apply_account_kind(conn, id, kind, Some(kind_ms))?;
+        }
+        changed += 1;
+    }
+    Ok(changed)
+}

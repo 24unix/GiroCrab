@@ -2103,3 +2103,138 @@ fn moved_note_over_stamp_zero_preserves_constituents_in_three_way_merge() {
     assert_eq!(note(&a2, "Giro"), "Alpha\nBeta — Details");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+fn kind_section(v: &Vault, name: &str) -> (String, String, i64) {
+    v.db()
+        .unwrap()
+        .query_row(
+            "SELECT a.kind, g.name, a.kind_ms FROM accounts a JOIN account_groups g ON g.id = a.group_id
+              WHERE a.name = ?1",
+            [name],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
+}
+
+/// #2164: kind and owner of an account both devices know sync like the name:
+/// the newer edit wins, a new kind lands in its sidebar section on the other
+/// device too, and a new device gets both with the account.
+#[test]
+fn kind_and_owner_sync_both_ways() {
+    let dir = temp_dir("kind-owner-sync");
+    let key = vec![7u8; 32];
+    let a = open(&dir, "a.db");
+    let b = open(&dir, "b.db");
+    let ia = seed(&a);
+    let ib = seed(&b);
+    a.set_account_kind(ia[2], AccountKind::Savings).unwrap();
+    a.set_account_owner(ia[2], "  Jochen ".into()).unwrap();
+    tick();
+    let st = b.merge_other_vault(a.file_path(), key.clone()).unwrap();
+    assert!(
+        st.groups_updated > 0,
+        "a merge that only brings them reloads the app"
+    );
+    assert_eq!(account(&b, "Visa").kind, AccountKind::Savings);
+    assert_eq!(account(&b, "Visa").owner, "Jochen");
+    let (kind, section, _) = kind_section(&b, "Visa");
+    assert_eq!(kind, "savings");
+    assert_eq!(section, kind_section(&a, "Visa").1);
+
+    // edits of different accounts on both sides survive, the newer edit wins
+    b.set_account_owner(ib[2], "Anna".into()).unwrap();
+    tick();
+    a.set_account_kind(ia[0], AccountKind::Cash).unwrap();
+    tick();
+    sync_both_ways(&a, &b);
+    for v in [&a, &b] {
+        assert_eq!(account(v, "Visa").owner, "Anna");
+        assert_eq!(account(v, "Visa").kind, AccountKind::Savings);
+        assert_eq!(account(v, "Giro").kind, AccountKind::Cash);
+    }
+    assert_eq!(kind_section(&a, "Giro"), kind_section(&b, "Giro"));
+    // merging again changes nothing
+    let st = a.merge_other_vault(b.file_path(), key.clone()).unwrap();
+    assert_eq!(st.groups_updated, 0);
+
+    // clearing the owner is an edit as well
+    a.set_account_owner(ia[2], String::new()).unwrap();
+    tick();
+    sync_both_ways(&a, &b);
+    assert_eq!(account(&b, "Visa").owner, "");
+
+    let c = open(&dir, "c.db");
+    c.merge_other_vault(a.file_path(), key).unwrap();
+    assert_eq!(account(&c, "Giro").kind, AccountKind::Cash);
+    assert_eq!(kind_section(&c, "Giro"), kind_section(&a, "Giro"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #2164: choosing the kind or owner an account already has is no edit, so it
+/// cannot win over a real edit made on another device in the meantime.
+#[test]
+fn the_same_kind_or_owner_again_is_no_edit() {
+    let dir = temp_dir("kind-owner-same");
+    let a = open(&dir, "a.db");
+    let b = open(&dir, "b.db");
+    let ia = seed(&a);
+    let ib = seed(&b);
+    assert!(a.set_account_kind(999, AccountKind::Cash).is_err());
+    assert!(a.set_account_owner(999, "X".into()).is_err());
+    a.set_account_kind(ia[0], AccountKind::Checking).unwrap();
+    a.set_account_owner(ia[0], String::new()).unwrap();
+    assert_eq!(kind_section(&a, "Giro").2, 0);
+    let owner_ms = |v: &Vault| -> i64 {
+        v.db()
+            .unwrap()
+            .query_row(
+                "SELECT owner_ms FROM accounts WHERE name = 'Giro'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(owner_ms(&a), 0);
+
+    b.set_account_kind(ib[0], AccountKind::Savings).unwrap();
+    b.set_account_owner(ib[0], "Anna".into()).unwrap();
+    tick();
+    a.set_account_kind(ia[0], AccountKind::Checking).unwrap();
+    a.set_account_owner(ia[0], String::new()).unwrap();
+    sync_both_ways(&a, &b);
+    for v in [&a, &b] {
+        assert_eq!(account(v, "Giro").kind, AccountKind::Savings);
+        assert_eq!(account(v, "Giro").owner, "Anna");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #2164: two devices with different values under the same stamp end up with
+/// the same one (the larger value), and further merges change nothing.
+#[test]
+fn kinds_and_owners_with_equal_stamps_converge() {
+    let dir = temp_dir("kind-owner-tie");
+    let a = open(&dir, "a.db");
+    let b = open(&dir, "b.db");
+    seed(&a);
+    seed(&b);
+    for (v, kind, owner) in [(&a, "cash", "Anna"), (&b, "savings", "Jochen")] {
+        v.db()
+            .unwrap()
+            .execute(
+                "UPDATE accounts SET kind = ?1, kind_ms = 5000, owner = ?2, owner_ms = 5000
+                  WHERE name = 'Giro'",
+                [kind, owner],
+            )
+            .unwrap();
+    }
+    sync_both_ways(&a, &b);
+    sync_both_ways(&a, &b);
+    for v in [&a, &b] {
+        assert_eq!(account(v, "Giro").kind, AccountKind::Savings);
+        assert_eq!(account(v, "Giro").owner, "Jochen");
+    }
+    let st = a.merge_other_vault(b.file_path(), vec![7u8; 32]).unwrap();
+    assert_eq!(st.groups_updated, 0);
+    let _ = std::fs::remove_dir_all(dir);
+}

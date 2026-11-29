@@ -222,6 +222,53 @@ impl Vault {
         }
         Ok(())
     }
+
+    /// Puts an account into `kind` with everything that hangs on it: its
+    /// "by kind" sidebar section, depot history, Sachwerte and loan values.
+    /// `stamp` is the sync stamp a merge takes over; `None` is a local edit,
+    /// stamped only when the kind really changes (an edit is always newer than
+    /// the kind it replaces, like the note). False: no such account.
+    pub(crate) fn apply_account_kind(
+        tx: &Connection,
+        account_id: i64,
+        kind: AccountKind,
+        stamp: Option<i64>,
+    ) -> CoreResult<bool> {
+        // valued by its items or loan terms until now (see below)
+        let valued = crate::assets::is_tangible(tx, account_id)?
+            || crate::loans::is_manual_loan(tx, account_id)?;
+        // The "by kind" sidebar sections are the `account_groups`: move the
+        // account into the section of its new kind (#575).
+        let (group, sym, order) = crate::connectors::group_for(kind);
+        let gid = Self::ensure_group(tx, group, sym, order)?;
+        let n = match stamp {
+            None => tx.execute(
+                "UPDATE accounts SET group_id = ?2, kind = ?1,
+                        kind_ms = CASE WHEN kind IS ?1 THEN kind_ms ELSE max(kind_ms + 1, ?4) END
+                  WHERE id = ?3",
+                params![kind.as_str(), gid, account_id, crate::dates::now_ms()],
+            )?,
+            Some(ms) => tx.execute(
+                "UPDATE accounts SET kind = ?1, group_id = ?2, kind_ms = ?4 WHERE id = ?3",
+                params![kind.as_str(), gid, account_id, ms],
+            )?,
+        };
+        if n == 0 {
+            return Ok(false);
+        }
+        // a depot's value history counts only while it is one (#578)
+        crate::depot_values::rebuild(tx, account_id, None)?;
+        // Sachwerte accounts and manual loans value themselves only while
+        // they keep their kind: recompute the balance on the way in and out.
+        crate::assets::refresh_balances(tx)?;
+        crate::loans::refresh_all(tx)?;
+        let still = crate::assets::is_tangible(tx, account_id)?
+            || crate::loans::is_manual_loan(tx, account_id)?;
+        if valued && !still {
+            crate::opening_balance::recompute(tx, account_id)?;
+        }
+        Ok(true)
+    }
 }
 
 #[uniffi::export]
@@ -825,47 +872,35 @@ impl Vault {
     }
 
     /// Changes the account type (Kontoart), e.g. a checking account that is really a card.
+    /// Syncs like the name (#2164): the newer edit wins, and choosing the kind the
+    /// account already has is no edit.
     pub fn set_account_kind(&self, account_id: i64, kind: AccountKind) -> Result<(), CoreError> {
         let db = self.db()?;
         let tx = db.unchecked_transaction()?;
-        // valued by its items or loan terms until now (see below)
-        let valued = crate::assets::is_tangible(&tx, account_id)?
-            || crate::loans::is_manual_loan(&tx, account_id)?;
-        // The "by kind" sidebar sections are the `account_groups`: move the
-        // account into the section of its new kind (#575).
-        let (group, sym, order) = crate::connectors::group_for(kind);
-        let gid = Self::ensure_group(&tx, group, sym, order)?;
-        let n = tx.execute(
-            "UPDATE accounts SET kind = ?1, group_id = ?2 WHERE id = ?3",
-            params![kind.as_str(), gid, account_id],
-        )?;
-        if n == 0 {
+        if !Self::apply_account_kind(&tx, account_id, kind, None)? {
             return Err(CoreError::NotFound {
                 what: trf("Konto {0}", &[&account_id]),
             });
-        }
-        // a depot's value history counts only while it is one (#578)
-        crate::depot_values::rebuild(&tx, account_id, None)?;
-        // Sachwerte accounts and manual loans value themselves only while
-        // they keep their kind: recompute the balance on the way in and out.
-        crate::assets::refresh_balances(&tx)?;
-        crate::loans::refresh_all(&tx)?;
-        let still = crate::assets::is_tangible(&tx, account_id)?
-            || crate::loans::is_manual_loan(&tx, account_id)?;
-        if valued && !still {
-            crate::opening_balance::recompute(&tx, account_id)?;
         }
         tx.commit()?;
         Ok(())
     }
 
-    /// Sets the account owner (Kontoinhaber); empty clears it.
+    /// Sets the account owner (Kontoinhaber); empty clears it. Syncs like the
+    /// name (#2164): the newer edit wins, the same owner again is no edit.
     pub fn set_account_owner(&self, account_id: i64, owner: String) -> Result<(), CoreError> {
-        let n = self.db()?.execute(
-            "UPDATE accounts SET owner = ?1 WHERE id = ?2",
-            params![owner.trim(), account_id],
+        let db = self.db()?;
+        db.execute(
+            "UPDATE accounts SET owner = ?1, owner_ms = max(owner_ms + 1, ?3)
+              WHERE id = ?2 AND owner IS NOT ?1",
+            params![owner.trim(), account_id, crate::dates::now_ms()],
         )?;
-        if n == 0 {
+        let exists: bool = db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM accounts WHERE id = ?1)",
+            [account_id],
+            |r| r.get(0),
+        )?;
+        if !exists {
             return Err(CoreError::NotFound {
                 what: trf("Konto {0}", &[&account_id]),
             });
