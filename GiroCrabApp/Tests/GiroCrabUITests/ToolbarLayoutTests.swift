@@ -141,4 +141,116 @@ final class ToolbarLayoutTests: XCTestCase {
         defaults.set(Data("nope".utf8), forKey: ToolbarLayout.defaultsKey)
         XCTAssertEqual(ToolbarLayout.load(from: defaults), .standard)
     }
+
+    // MARK: List of the dialog „Symbolleiste anpassen“
+
+    private let sample = ToolbarLayout(showsScope: true, leading: [.transfer, .sync], trailing: [.settings])
+
+    private func layout(_ rows: [ToolbarListRow], shown: Set<ToolbarLayout.Item>? = nil) -> ToolbarLayout {
+        .from(rows: rows, shown: shown ?? sample.shown, showsScope: sample.showsScope)
+    }
+
+    func testRowsMirrorTheToolbarThenHiddenButtons() {
+        XCTAssertEqual(sample.listRows(oneGroup: false), [
+            .item(.transfer), .item(.sync), .flexibleSpace, .item(.settings), .item(.newBooking), .item(.inspector),
+            .item(.privacy), .item(.palette), .item(.export), .item(.print), .item(.rules), .item(.lock),
+        ])
+        XCTAssertEqual(layout(sample.listRows(oneGroup: false)), sample)
+        XCTAssertEqual(ToolbarLayout.from(rows: ToolbarLayout.standard.listRows(oneGroup: false), shown: ToolbarLayout.standard.shown,
+                                          showsScope: true), .standard)
+    }
+
+    func testMovingAButtonBelowTheSpacePutsItNextToTheSearch() {
+        var rows = sample.listRows(oneGroup: false)
+        rows.move(fromOffsets: [0], toOffset: 4) // Überweisen below Einstellungen
+        XCTAssertEqual(layout(rows), ToolbarLayout(showsScope: true, leading: [.sync], trailing: [.settings, .transfer]))
+    }
+
+    func testMovingTheSpaceUpMovesButtonsToTheRight() {
+        var rows = sample.listRows(oneGroup: false)
+        rows.move(fromOffsets: [2], toOffset: 0)
+        XCTAssertEqual(layout(rows), ToolbarLayout(showsScope: true, leading: [], trailing: [.transfer, .sync, .settings]))
+    }
+
+    func testHiddenButtonsKeepTheirRowAndShowWhereTheyStand() {
+        var rows = sample.listRows(oneGroup: false)
+        rows.move(fromOffsets: [5], toOffset: 1) // Informationen (hidden) between Überweisen and Abrufen
+        XCTAssertEqual(layout(rows), sample, "a hidden row changes nothing in the toolbar")
+        var shown = sample.shown
+        shown.insert(.inspector)
+        shown.remove(.settings)
+        XCTAssertEqual(layout(rows, shown: shown), ToolbarLayout(showsScope: true, leading: [.transfer, .inspector, .sync], trailing: []))
+    }
+
+    func testOneGroupBeforeMacOS26() {
+        var rows = sample.listRows(oneGroup: true)
+        XCTAssertFalse(rows.contains(.flexibleSpace))
+        rows.move(fromOffsets: [2], toOffset: 0) // Einstellungen first
+        XCTAssertEqual(layout(rows), ToolbarLayout(showsScope: true, leading: [.settings, .transfer, .sync], trailing: []))
+    }
+
+    func testStepUpAndDownStopsAtTheEdges() {
+        var rows = sample.listRows(oneGroup: false)
+        XCTAssertFalse(rows.canMove(.item(.transfer), by: -1))
+        XCTAssertTrue(rows.canMove(.item(.transfer), by: 1))
+        XCTAssertFalse(rows.canMove(.item(.lock), by: 1))
+        let before = rows
+        rows.move(.item(.transfer), by: -1)
+        rows.move(.item(.lock), by: 1)
+        XCTAssertEqual(rows, before, "nothing moves past the first or last row")
+        rows.move(.item(.transfer), by: 1)
+        XCTAssertEqual(layout(rows).leading, [.sync, .transfer])
+    }
+
+    func testSteppingAcrossTheSpaceSwitchesTheGroup() {
+        var rows = sample.listRows(oneGroup: false)
+        rows.move(.item(.sync), by: 1) // below the space
+        XCTAssertEqual(layout(rows), ToolbarLayout(showsScope: true, leading: [.transfer], trailing: [.sync, .settings]))
+        rows.move(.flexibleSpace, by: -1) // the space up: Überweisen goes next to the search
+        XCTAssertEqual(layout(rows), ToolbarLayout(showsScope: true, leading: [], trailing: [.transfer, .sync, .settings]))
+    }
+
+    func testSwitchSidePlacesTheButtonRightAcrossTheSpace() {
+        var rows = sample.listRows(oneGroup: false)
+        XCTAssertFalse(rows.isNextToSearch(.transfer))
+        rows.switchSide(.transfer)
+        XCTAssertTrue(rows.isNextToSearch(.transfer))
+        XCTAssertEqual(layout(rows), ToolbarLayout(showsScope: true, leading: [.sync], trailing: [.transfer, .settings]))
+        rows.switchSide(.settings)
+        XCTAssertEqual(layout(rows), ToolbarLayout(showsScope: true, leading: [.sync, .settings], trailing: [.transfer]))
+        XCTAssertEqual(Array(rows.prefix(4)), [.item(.sync), .item(.settings), .flexibleSpace, .item(.transfer)])
+    }
+
+    func testWithoutSpaceThereIsNoSideToSwitch() {
+        var rows = sample.listRows(oneGroup: true)
+        let before = rows
+        rows.switchSide(.transfer)
+        XCTAssertEqual(rows, before)
+        XCTAssertFalse(rows.isNextToSearch(.settings))
+    }
+
+    @MainActor
+    func testStoreKeepsEditsResetAndScope() {
+        let store = ToolbarLayoutStore(defaults: defaults)
+        store.layout = .from(rows: store.layout.listRows(oneGroup: false), shown: [.lock, .sync], showsScope: false)
+        XCTAssertEqual(ToolbarLayoutStore(defaults: defaults).layout, ToolbarLayout(showsScope: false, leading: [.sync], trailing: [.lock]))
+        store.layout = .standard
+        XCTAssertEqual(ToolbarLayoutStore(defaults: defaults).layout, .standard)
+    }
+
+    /// Ansicht › Symbolleiste ausblenden is stored; the dialog's edits and its reset keep it.
+    @MainActor
+    func testHiddenToolbarIsStoredAndKeptByTheDialog() {
+        let store = ToolbarLayoutStore(defaults: defaults)
+        store.layout.toolbarShown = false
+        XCTAssertFalse(ToolbarLayoutStore(defaults: defaults).layout.toolbarShown, "survives a restart")
+        store.arrange(.from(rows: store.layout.listRows(oneGroup: false), shown: [.sync], showsScope: true))
+        XCTAssertFalse(store.layout.toolbarShown)
+        XCTAssertFalse(store.layout.hasStandardArrangement)
+        store.arrange(.standard)
+        XCTAssertFalse(store.layout.toolbarShown)
+        XCTAssertTrue(store.layout.hasStandardArrangement, "a hidden toolbar does not count as a change")
+        store.layout.toolbarShown = true
+        XCTAssertEqual(ToolbarLayoutStore(defaults: defaults).layout, .standard)
+    }
 }
