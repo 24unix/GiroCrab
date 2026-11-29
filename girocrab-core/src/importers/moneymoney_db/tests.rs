@@ -1701,7 +1701,22 @@ fn kind_override_on_reimport() {
         account_by_name(&v, "Visa-Karte").kind,
         AccountKind::Checking
     );
-    // changing the kind on a later run re-files the importer's own account
+    let kind_ms = || -> i64 {
+        v.db()
+            .unwrap()
+            .query_row(
+                "SELECT kind_ms FROM accounts WHERE name = 'Visa-Karte'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    // the same kind again is no edit (#2164)
+    v.import_moneymoney_database(path.clone(), PW.into(), o.clone())
+        .unwrap();
+    assert_eq!(kind_ms(), 0);
+    // changing the kind on a later run re-files the importer's own account;
+    // the choice in the dialog is an edit and syncs (#2164)
     o.accounts
         .iter_mut()
         .for_each(|c| c.kind = AccountKind::CreditCard);
@@ -1710,6 +1725,7 @@ fn kind_override_on_reimport() {
         account_by_name(&v, "Visa-Karte").kind,
         AccountKind::CreditCard
     );
+    assert!(kind_ms() > 0);
     assert_eq!(v.list_accounts().unwrap().len(), 1);
 }
 

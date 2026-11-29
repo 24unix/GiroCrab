@@ -2322,38 +2322,43 @@ fn unedited_differences_stay_as_they_are() {
 }
 
 /// #2164 review: a manual loan saved without an original amount stores the
-/// anchor balance in its place; that is no edit and leaves an amount entered
-/// on another device alone.
+/// anchor balance in its place; while no amount was ever entered there, that is
+/// no edit and leaves an amount entered on another device alone. Clearing an
+/// entered amount in the loan editor is an edit and reaches the other device.
 #[test]
-fn a_loan_saved_without_an_original_amount_keeps_the_other_devices_amount() {
+fn a_loan_saved_without_an_original_amount() {
     let dir = temp_dir("loan-anchor-amount");
     let key = vec![7u8; 32];
     let a = open(&dir, "a.db");
     let b = open(&dir, "b.db");
-    let setup = |original: Option<i64>| crate::loans::LoanSetup {
+    // anchors larger than the entered amount: they must not win a tie by value
+    let setup = |original: Option<i64>, anchor: i64| crate::loans::LoanSetup {
         name: "Autokredit".into(),
         original_cents: original,
         anchor_date: "2026-01-31".into(),
-        // larger than the entered amount: it must not win a tie by value
-        anchor_balance_cents: 20_000_00,
+        anchor_balance_cents: anchor,
         interest_rate_ppm: None,
         match_expr: String::new(),
     };
-    let id = a.create_manual_loan(setup(None)).unwrap();
+    let amount = |v: &Vault| account(v, "Autokredit").initial_balance_cents;
+    let id = a.create_manual_loan(setup(None, 20_000_00)).unwrap();
     b.merge_other_vault(a.file_path(), key.clone()).unwrap();
     let id_b = account(&b, "Autokredit").id;
     b.set_account_initial_balance(id_b, Some(15_000_00))
         .unwrap();
     tick();
-    sync_both_ways(&a, &b);
-    // saved again on A without an amount: the anchor balance takes its place
-    a.update_manual_loan(id, setup(None)).unwrap();
+    // A, not synced yet, saves a new anchor: still derived
+    a.update_manual_loan(id, setup(None, 25_000_00)).unwrap();
     sync_both_ways(&a, &b);
     for v in [&a, &b] {
-        assert_eq!(
-            account(v, "Autokredit").initial_balance_cents,
-            Some(15_000_00)
-        );
+        assert_eq!(amount(v), Some(15_000_00));
     }
+
+    // now A clears the entered amount in the editor: an edit
+    tick();
+    a.update_manual_loan(id, setup(None, 25_000_00)).unwrap();
+    assert_eq!(amount(&a), Some(25_000_00));
+    sync_both_ways(&a, &b);
+    assert_eq!(amount(&b), Some(25_000_00));
     let _ = std::fs::remove_dir_all(dir);
 }

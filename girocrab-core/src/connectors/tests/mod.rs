@@ -1721,6 +1721,57 @@ fn automatic_names_and_bank_name_are_updated_user_names_kept() {
     std::fs::remove_file(path).ok();
 }
 
+/// #2164: a kind the user picked stays when a later retrieval reports another
+/// one (like a picked symbol); an unedited kind still follows the bank.
+#[test]
+fn a_kind_the_user_picked_is_not_overwritten_by_a_fetch() {
+    let (v, path) = demo_vault();
+    let conn = v
+        .add_bank_connection(ConnectorKind::EnableBanking, String::new(), "Bank".into())
+        .unwrap();
+    let fetch = |ext: &str, kind| {
+        store_fetch(
+            &v,
+            ConnectorKind::EnableBanking,
+            conn,
+            FetchResult {
+                accounts: vec![RemoteAccount {
+                    external_ref: ext.into(),
+                    name: ext.into(),
+                    owner: String::new(),
+                    iban: String::new(),
+                    account_number: String::new(),
+                    currency: "EUR".into(),
+                    kind,
+                    balance_cents: 0,
+                    balance_date: "2026-11-11".into(),
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    };
+    let kind_of = |ext: &str| -> (i64, String) {
+        v.db()
+            .unwrap()
+            .query_row(
+                "SELECT id, kind FROM accounts WHERE external_ref = ?1",
+                [ext],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    fetch("P", AccountKind::Checking);
+    fetch("U", AccountKind::Checking);
+    v.set_account_kind(kind_of("P").0, AccountKind::Cash)
+        .unwrap();
+    fetch("P", AccountKind::Savings);
+    fetch("U", AccountKind::Savings);
+    assert_eq!(kind_of("P").1, "cash");
+    assert_eq!(kind_of("U").1, "savings");
+    std::fs::remove_file(path).ok();
+}
+
 /// #1002: a stored Festgeld stays one when a later retrieval reports the account as Savings.
 #[test]
 fn stored_time_deposit_is_not_turned_back_into_savings() {
