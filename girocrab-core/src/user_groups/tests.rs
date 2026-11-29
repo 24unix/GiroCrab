@@ -2238,3 +2238,54 @@ fn kinds_and_owners_with_equal_stamps_converge() {
     assert_eq!(st.groups_updated, 0);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// #2164: the original loan amount syncs like the name: the newer edit wins,
+/// clearing it included; the same amount again is no edit, and an amount only
+/// one side derived (stamp 0) reaches the other side too.
+#[test]
+fn original_loan_amount_syncs_both_ways() {
+    let dir = temp_dir("loan-amount-sync");
+    let key = vec![7u8; 32];
+    let a = open(&dir, "a.db");
+    let b = open(&dir, "b.db");
+    let ia = seed(&a);
+    let ib = seed(&b);
+    let amount = |v: &Vault, name: &str| account(v, name).initial_balance_cents;
+    assert!(a.set_account_initial_balance(999, Some(1)).is_err());
+    a.set_account_initial_balance(ia[2], Some(-12_000_00))
+        .unwrap();
+    tick();
+    let st = b.merge_other_vault(a.file_path(), key.clone()).unwrap();
+    assert!(st.groups_updated > 0);
+    assert_eq!(amount(&b, "Visa"), Some(12_000_00));
+
+    b.set_account_initial_balance(ib[2], Some(15_000_00))
+        .unwrap();
+    tick();
+    // the same amount again on the older side is no edit and does not win
+    a.set_account_initial_balance(ia[2], Some(12_000_00))
+        .unwrap();
+    sync_both_ways(&a, &b);
+    for v in [&a, &b] {
+        assert_eq!(amount(v, "Visa"), Some(15_000_00));
+    }
+
+    a.set_account_initial_balance(ia[2], None).unwrap();
+    tick();
+    sync_both_ways(&a, &b);
+    assert_eq!(amount(&b, "Visa"), None);
+
+    // derived on one side only (no stamp): both end up with it
+    b.db()
+        .unwrap()
+        .execute(
+            "UPDATE accounts SET initial_balance_cents = 9_000_00 WHERE id = ?1",
+            [ib[0]],
+        )
+        .unwrap();
+    sync_both_ways(&a, &b);
+    assert_eq!(amount(&a, "Giro"), Some(9_000_00));
+    let st = a.merge_other_vault(b.file_path(), key).unwrap();
+    assert_eq!(st.groups_updated, 0);
+    let _ = std::fs::remove_dir_all(dir);
+}

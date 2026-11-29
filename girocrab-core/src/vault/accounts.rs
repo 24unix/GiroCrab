@@ -940,17 +940,27 @@ impl Vault {
     }
 
     /// Sets (or clears with `None`) the original loan amount of an account.
+    /// Syncs like the name (#2164): the newer edit wins, the same amount again
+    /// is no edit. The amount derived from the bookings is not stamped.
     pub fn set_account_initial_balance(
         &self,
         account_id: i64,
         cents: Option<i64>,
     ) -> Result<(), CoreError> {
         let cents = cents.map(|c| c.abs()).filter(|c| *c > 0);
-        let n = self.db()?.execute(
-            "UPDATE accounts SET initial_balance_cents = ?1 WHERE id = ?2",
-            params![cents, account_id],
+        let db = self.db()?;
+        db.execute(
+            "UPDATE accounts SET initial_balance_cents = ?1,
+                    initial_balance_ms = max(initial_balance_ms + 1, ?3)
+              WHERE id = ?2 AND initial_balance_cents IS NOT ?1",
+            params![cents, account_id, crate::dates::now_ms()],
         )?;
-        if n == 0 {
+        let exists: bool = db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM accounts WHERE id = ?1)",
+            [account_id],
+            |r| r.get(0),
+        )?;
+        if !exists {
             return Err(CoreError::NotFound {
                 what: trf("Konto {0}", &[&account_id]),
             });

@@ -483,14 +483,17 @@ pub(crate) fn refresh_all(conn: &Connection) -> CoreResult<()> {
 
 impl Vault {
     fn store_setup(conn: &Connection, id: i64, s: &LoanSetup) -> CoreResult<()> {
+        let now = crate::dates::now_ms();
         conn.execute(
-            "UPDATE accounts SET name = ?1, name_ms = ?2, initial_balance_cents = ?3 WHERE id = ?4",
-            params![
-                s.name,
-                crate::dates::now_ms(),
-                s.original_cents.unwrap_or(s.anchor_balance_cents),
-                id
-            ],
+            "UPDATE accounts SET name = ?1, name_ms = ?2 WHERE id = ?3",
+            params![s.name, now, id],
+        )?;
+        // the original amount syncs like the name (#2164); the same amount is no edit
+        conn.execute(
+            "UPDATE accounts SET initial_balance_cents = ?2,
+                    initial_balance_ms = max(initial_balance_ms + 1, ?3)
+              WHERE id = ?1 AND initial_balance_cents IS NOT ?2",
+            params![id, s.original_cents.unwrap_or(s.anchor_balance_cents), now],
         )?;
         conn.execute(
             "INSERT INTO loan_terms(account_id, anchor_date, anchor_balance_cents, interest_rate_ppm, match_expr)

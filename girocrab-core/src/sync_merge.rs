@@ -36,7 +36,7 @@ mod categories;
 mod rules;
 pub(crate) mod twins;
 
-pub(crate) use accounts::{merge_accounts, merge_connections, merge_kind_and_owner};
+pub(crate) use accounts::{merge_accounts, merge_connections, merge_kind_owner_amount};
 pub(crate) use bookings::merge_bookings;
 pub(crate) use categories::merge_categories;
 pub(crate) use rules::merge_rules;
