@@ -1235,9 +1235,17 @@ pub(crate) fn store_fetch(
                 )?;
             }
         }
-        for acc in data.accounts.iter().filter(|a| a.kind == AccountKind::Loan) {
+        // by the kind the account now has: a kind the user picked stays (#2164)
+        for acc in &data.accounts {
             if let Some(id) = account_ids.get(&acc.external_ref) {
-                Vault::derive_initial_balance(&tx, *id)?;
+                let loan: bool = tx.query_row(
+                    "SELECT kind = 'loan' FROM accounts WHERE id = ?1",
+                    [*id],
+                    |r| r.get(0),
+                )?;
+                if loan {
+                    Vault::derive_initial_balance(&tx, *id)?;
+                }
             }
         }
         // Value history of depots (#578), after every balance update above: what this fetch

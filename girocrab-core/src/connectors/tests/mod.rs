@@ -1772,6 +1772,70 @@ fn a_kind_the_user_picked_is_not_overwritten_by_a_fetch() {
     std::fs::remove_file(path).ok();
 }
 
+/// #2164 (PR review): the original loan amount is derived by the kind the
+/// account has after the fetch, not the one the bank reports: a Loan the user
+/// picked gets one, an account the bank calls a loan but the user re-filed does not.
+#[test]
+fn the_loan_amount_follows_the_kind_the_account_keeps() {
+    let (v, path) = demo_vault();
+    let conn = v
+        .add_bank_connection(ConnectorKind::EnableBanking, String::new(), "Bank".into())
+        .unwrap();
+    let fetch = |ext: &str, kind| {
+        store_fetch(
+            &v,
+            ConnectorKind::EnableBanking,
+            conn,
+            FetchResult {
+                accounts: vec![RemoteAccount {
+                    external_ref: ext.into(),
+                    name: ext.into(),
+                    owner: String::new(),
+                    iban: String::new(),
+                    account_number: String::new(),
+                    currency: "EUR".into(),
+                    kind,
+                    balance_cents: -90_000,
+                    balance_date: "2026-11-11".into(),
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    };
+    let account_of = |ext: &str| -> (i64, Option<i64>) {
+        v.db()
+            .unwrap()
+            .query_row(
+                "SELECT id, initial_balance_cents FROM accounts WHERE external_ref = ?1",
+                [ext],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    for (ext, picked) in [("L", AccountKind::Loan), ("G", AccountKind::Cash)] {
+        fetch(ext, AccountKind::Savings);
+        let id = account_of(ext).0;
+        v.set_account_kind(id, picked).unwrap();
+        // repayments of +5000 each: before them the balance was -100000
+        for (i, d) in ["2026-09-01", "2026-10-01"].iter().enumerate() {
+            v.db()
+                .unwrap()
+                .execute(
+                    "INSERT INTO transactions(account_id, external_id, booking_date, amount_cents)
+                     VALUES (?1, ?2, ?3, 5000)",
+                    rusqlite::params![id, format!("{ext}{i}"), d],
+                )
+                .unwrap();
+        }
+    }
+    fetch("L", AccountKind::Savings);
+    fetch("G", AccountKind::Loan);
+    assert_eq!(account_of("L").1, Some(100_000));
+    assert_eq!(account_of("G").1, None);
+    std::fs::remove_file(path).ok();
+}
+
 /// #2164 review: an owner the user cleared stays cleared when the bank reports
 /// one; an owner nobody edited is still filled in.
 #[test]
