@@ -11646,6 +11646,17 @@
         }
       }
     },
+    "Der gewählte Sync-Ordner „%@“ ist gerade nicht erreichbar. GiroCrab versucht es beim nächsten Sync erneut. Wurde der Ordner gelöscht, wählen Sie mit „Ordner wählen …“ einen anderen oder neu angelegten aus." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The chosen sync folder “%@” can't be reached right now. GiroCrab will try again on the next sync. If the folder was deleted, choose another or a newly created one with “Choose Folder …”."
+          }
+        }
+      }
+    },
     "Der iCloud-Tresor nutzt einen anderen Schlüssel. Fügen Sie den Schlüssel von Ihrem anderen Gerät ein." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -17268,6 +17279,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Profit/Loss %"
+          }
+        }
+      }
+    },
+    "Gewählter Ordner" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chosen folder"
           }
         }
       }
