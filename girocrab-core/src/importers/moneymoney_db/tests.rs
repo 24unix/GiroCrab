@@ -1711,21 +1711,23 @@ fn kind_override_on_reimport() {
             )
             .unwrap()
     };
-    // the same kind again is no edit (#2164)
-    v.import_moneymoney_database(path.clone(), PW.into(), o.clone())
-        .unwrap();
-    assert_eq!(kind_ms(), 0);
     // changing the kind on a later run re-files the importer's own account;
-    // the choice in the dialog is an edit and syncs (#2164)
+    // the import is no edit and stamps nothing (#2164)
     o.accounts
         .iter_mut()
         .for_each(|c| c.kind = AccountKind::CreditCard);
+    v.import_moneymoney_database(path.clone(), PW.into(), o.clone())
+        .unwrap();
+    let visa = account_by_name(&v, "Visa-Karte");
+    assert_eq!(visa.kind, AccountKind::CreditCard);
+    assert_eq!(kind_ms(), 0);
+    // a kind picked in the app stays on a later run (#2164)
+    v.set_account_kind(visa.id, AccountKind::Cash).unwrap();
+    o.accounts
+        .iter_mut()
+        .for_each(|c| c.kind = AccountKind::Checking);
     v.import_moneymoney_database(path, PW.into(), o).unwrap();
-    assert_eq!(
-        account_by_name(&v, "Visa-Karte").kind,
-        AccountKind::CreditCard
-    );
-    assert!(kind_ms() > 0);
+    assert_eq!(account_by_name(&v, "Visa-Karte").kind, AccountKind::Cash);
     assert_eq!(v.list_accounts().unwrap().len(), 1);
 }
 

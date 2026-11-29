@@ -489,14 +489,12 @@ impl Vault {
             params![s.name, now, id],
         )?;
         // an original amount the user entered syncs like the name (#2164); the
-        // same amount is no edit. The anchor balance in its place is derived
-        // (stamp 0), so an amount entered on another device wins over it –
-        // unless it replaces an entered amount (stamp > 0): clearing that is an edit.
+        // same amount is no edit. The anchor balance in its place is derived:
+        // not stamped, and it never replaces an entered amount (stamp > 0).
         conn.execute(
             "UPDATE accounts SET initial_balance_cents = ?2,
-                    initial_balance_ms = CASE WHEN ?4 OR initial_balance_ms > 0
-                                              THEN max(initial_balance_ms + 1, ?3) ELSE 0 END
-              WHERE id = ?1 AND initial_balance_cents IS NOT ?2",
+                    initial_balance_ms = CASE WHEN ?4 THEN max(initial_balance_ms + 1, ?3) ELSE 0 END
+              WHERE id = ?1 AND initial_balance_cents IS NOT ?2 AND (?4 OR initial_balance_ms = 0)",
             params![
                 id,
                 s.original_cents.unwrap_or(s.anchor_balance_cents),
