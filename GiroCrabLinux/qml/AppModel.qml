@@ -652,6 +652,9 @@ QtObject {
         }, err => {
             // no new list: a Strg+A waiting for a reload queued here ends with the error (#1696)
             if (afterAccountsQueue.some(e => e.key === "bookings" || e.key === "selection")) selectAllAfterReload = false
+            // a reloadAll whose accounts load a later one replaced (with its own failure handler):
+            // its continuation goes with the queue, so the list it announced is not coming either
+            if (reloadAllPending) { reloadAllPending = false; selectAllAfterReload = false }
             afterAccountsQueue = []
             if (failed) failed(err); else errorMessage = parseCoreError(err).message
         })
