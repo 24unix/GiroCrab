@@ -306,10 +306,11 @@ pub(crate) fn merge_accounts(
                         "INSERT INTO accounts(connection_id, group_id, external_ref, name, bank_name, owner,
                              iban, account_number, currency, kind, balance_cents, balance_date, sf_symbol,
                              sort_order, initial_balance_cents, balance_derived, include_in_total, total_ms,
-                             created_ms, deleted_ms)
+                             kind_ms, owner_ms, initial_balance_ms, created_ms, deleted_ms)
                          SELECT ?2, ?3, external_ref, name, bank_name, owner, iban, account_number, currency,
                              kind, balance_cents, balance_date, sf_symbol, sort_order, initial_balance_cents,
-                             balance_derived, include_in_total, total_ms, created_ms, deleted_ms
+                             balance_derived, include_in_total, total_ms, kind_ms, owner_ms, initial_balance_ms,
+                             created_ms, deleted_ms
                            FROM other.accounts WHERE id = ?1",
                         params![oid, con, grp],
                     )?;
@@ -358,23 +359,24 @@ pub(crate) fn merge_accounts(
 }
 
 /// Kind, owner and original loan amount of the accounts both vaults know
-/// (#2164): the newer edit wins, an equal stamp the larger value, so both sides
-/// end up identical. Inserted accounts brought the values with them and take
-/// the stamps too.
+/// (#2164). Only an edit travels (stamp > 0): the newer one wins, an equal
+/// stamp the larger value, so both sides end up identical; values neither side
+/// edited stay as they are (they may differ from before the stamps). Inserted
+/// accounts brought values and stamps with them; deleted rows of the other vault
+/// take no part (a MoneyMoney twin's tombstone maps onto the live bank account).
 /// Runs after bookings, depot values, Sachwerte and loans are merged: a new
 /// kind moves the account into its section and revalues it like a local edit.
-/// Returns the number of accounts changed.
+/// Returns the number of accounts whose values changed.
 pub(crate) fn merge_kind_owner_amount(
     conn: &Connection,
     acc_map: &HashMap<i64, i64>,
-    inserted: &HashSet<i64>,
 ) -> CoreResult<u32> {
-    // includes soft-deleted rows, like the other account fields
     #[allow(clippy::type_complexity)]
     let rows: Vec<(i64, String, i64, String, i64, Option<i64>, i64)> = conn
         .prepare(
             "SELECT id, kind, kind_ms, owner, owner_ms, initial_balance_cents, initial_balance_ms
-               FROM other.accounts",
+               FROM other.accounts
+              WHERE deleted_ms IS NULL AND (kind_ms > 0 OR owner_ms > 0 OR initial_balance_ms > 0)",
         )?
         .query_map([], |r| {
             Ok((
@@ -393,40 +395,63 @@ pub(crate) fn merge_kind_owner_amount(
         let Some(&id) = acc_map.get(&oid) else {
             continue;
         };
-        let fresh = inserted.contains(&id);
-        changed += conn.execute(
-            "UPDATE accounts SET owner = ?2, owner_ms = ?3
-              WHERE id = ?1 AND (owner IS NOT ?2 OR owner_ms <> ?3)
-                AND (?4 OR owner_ms < ?3 OR (owner_ms = ?3 AND owner < ?2))",
-            params![id, owner, owner_ms, fresh],
-        )? as u32;
-        // display only: nothing is recomputed from it; no amount counts as the smaller value
-        changed += conn.execute(
-            "UPDATE accounts SET initial_balance_cents = ?2, initial_balance_ms = ?3
-              WHERE id = ?1 AND (initial_balance_cents IS NOT ?2 OR initial_balance_ms <> ?3)
-                AND (?4 OR initial_balance_ms < ?3
-                     OR (initial_balance_ms = ?3 AND IFNULL(initial_balance_cents, -1) < IFNULL(?2, -1)))",
-            params![id, amount, amount_ms, fresh],
-        )? as u32;
-        let (mine, mine_ms): (String, i64) = conn.query_row(
-            "SELECT kind, kind_ms FROM accounts WHERE id = ?1",
+        let (mine_kind, mine_kind_ms, mine_owner, mine_owner_ms, mine_amount, mine_amount_ms): (
+            String,
+            i64,
+            String,
+            i64,
+            Option<i64>,
+            i64,
+        ) = conn.query_row(
+            "SELECT kind, kind_ms, owner, owner_ms, initial_balance_cents, initial_balance_ms
+               FROM accounts WHERE id = ?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )?;
-        let wins = fresh || kind_ms > mine_ms || (kind_ms == mine_ms && kind > mine);
-        if !wins || (kind == mine && kind_ms == mine_ms) {
-            continue;
-        }
-        if kind == mine {
+        let mut values_changed = false;
+        if wins(&owner, owner_ms, &mine_owner, mine_owner_ms) {
             conn.execute(
-                "UPDATE accounts SET kind_ms = ?2 WHERE id = ?1",
-                params![id, kind_ms],
+                "UPDATE accounts SET owner = ?2, owner_ms = ?3 WHERE id = ?1",
+                params![id, owner, owner_ms],
             )?;
-        } else {
-            let kind = crate::models::AccountKind::from_str(&kind);
-            crate::vault::Vault::apply_account_kind(conn, id, kind, Some(kind_ms))?;
+            values_changed |= owner != mine_owner;
         }
-        changed += 1;
+        // display only: nothing is recomputed from it; no amount is the smaller value
+        if wins(&amount, amount_ms, &mine_amount, mine_amount_ms) {
+            conn.execute(
+                "UPDATE accounts SET initial_balance_cents = ?2, initial_balance_ms = ?3 WHERE id = ?1",
+                params![id, amount, amount_ms],
+            )?;
+            values_changed |= amount != mine_amount;
+        }
+        if wins(&kind, kind_ms, &mine_kind, mine_kind_ms) {
+            if kind == mine_kind {
+                conn.execute(
+                    "UPDATE accounts SET kind_ms = ?2 WHERE id = ?1",
+                    params![id, kind_ms],
+                )?;
+            } else {
+                let kind = crate::models::AccountKind::from_str(&kind);
+                crate::vault::Vault::apply_account_kind(conn, id, kind, Some(kind_ms))?;
+                values_changed = true;
+            }
+        }
+        changed += u32::from(values_changed);
     }
     Ok(changed)
+}
+
+/// Whether the other side's stamped value replaces ours: a newer edit, or the
+/// larger value under an equal stamp. An unedited value (stamp 0) never wins.
+fn wins<T: PartialOrd>(other: &T, other_ms: i64, mine: &T, mine_ms: i64) -> bool {
+    other_ms > 0 && (other_ms > mine_ms || (other_ms == mine_ms && other > mine))
 }

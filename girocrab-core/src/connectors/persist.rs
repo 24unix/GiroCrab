@@ -565,8 +565,9 @@ pub(crate) fn store_fetch(
                         let (group, sym, order) = group_for(acc.kind);
                         let gid = Vault::ensure_group(&tx, group, sym, order)?;
                         let changed = tx.execute(
-                            // a symbol the user picked (symbol_ms > 0) stays
-                            "UPDATE accounts SET kind = ?1, sf_symbol = CASE WHEN symbol_ms > 0 THEN sf_symbol ELSE ?2 END, group_id = ?3 WHERE id = ?4 AND kind <> ?1 AND NOT (?1 = 'savings' AND kind IN ('time_deposit', 'building_savings'))",
+                            // a symbol the user picked (symbol_ms > 0) stays; the new
+                            // kind is stamped so it syncs like an edit (#2164)
+                            "UPDATE accounts SET kind = ?1, sf_symbol = CASE WHEN symbol_ms > 0 THEN sf_symbol ELSE ?2 END, group_id = ?3, kind_ms = max(kind_ms + 1, strftime('%s','now') * 1000) WHERE id = ?4 AND kind <> ?1 AND NOT (?1 = 'savings' AND kind IN ('time_deposit', 'building_savings'))",
                             params![acc.kind.as_str(), acc.kind.sf_symbol(), gid, id],
                         )?;
                         if changed > 0 {
@@ -3076,9 +3077,10 @@ fn adopt_unlinked(
             let (group, sym, order) = group_for(acc.kind);
             let gid = Vault::ensure_group(tx, group, sym, order)?;
             tx.execute(
-                // a symbol the user picked (symbol_ms > 0) stays
+                // a symbol the user picked (symbol_ms > 0) stays; the new kind
+                // is stamped so it syncs like an edit (#2164)
                 "UPDATE accounts SET kind = ?1, sf_symbol = CASE WHEN symbol_ms > 0 THEN sf_symbol ELSE ?2 END,
-                        group_id = ?3 WHERE id = ?4",
+                        group_id = ?3, kind_ms = max(kind_ms + 1, strftime('%s','now') * 1000) WHERE id = ?4",
                 params![acc.kind.as_str(), acc.kind.sf_symbol(), gid, id],
             )?;
             // a history imported while it was another kind counts now (#578)

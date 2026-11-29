@@ -2240,8 +2240,8 @@ fn kinds_and_owners_with_equal_stamps_converge() {
 }
 
 /// #2164: the original loan amount syncs like the name: the newer edit wins,
-/// clearing it included; the same amount again is no edit, and an amount only
-/// one side derived (stamp 0) reaches the other side too.
+/// clearing it included; the same amount again is no edit, and an amount one
+/// side derived from its bookings (stamp 0) is no edit either.
 #[test]
 fn original_loan_amount_syncs_both_ways() {
     let dir = temp_dir("loan-amount-sync");
@@ -2275,7 +2275,7 @@ fn original_loan_amount_syncs_both_ways() {
     sync_both_ways(&a, &b);
     assert_eq!(amount(&b, "Visa"), None);
 
-    // derived on one side only (no stamp): both end up with it
+    // derived from the bookings on one side only (no stamp): no edit, it stays there
     b.db()
         .unwrap()
         .execute(
@@ -2284,8 +2284,73 @@ fn original_loan_amount_syncs_both_ways() {
         )
         .unwrap();
     sync_both_ways(&a, &b);
-    assert_eq!(amount(&a, "Giro"), Some(9_000_00));
+    assert_eq!(amount(&a, "Giro"), None);
+    assert_eq!(amount(&b, "Giro"), Some(9_000_00));
     let st = a.merge_other_vault(b.file_path(), key).unwrap();
     assert_eq!(st.groups_updated, 0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #2164 review: values that differ from before the stamps (stamp 0 on both
+/// sides) are no edits: the first merge after the update keeps each device's
+/// own kind, owner and amount instead of picking one by value.
+#[test]
+fn unedited_differences_stay_as_they_are() {
+    let dir = temp_dir("kind-owner-unedited");
+    let a = open(&dir, "a.db");
+    let b = open(&dir, "b.db");
+    seed(&a);
+    seed(&b);
+    a.db()
+        .unwrap()
+        .execute(
+            "UPDATE accounts SET kind = 'cash', owner = 'Anna', initial_balance_cents = 5
+              WHERE name = 'Giro'",
+            [],
+        )
+        .unwrap();
+    sync_both_ways(&a, &b);
+    let giro = account(&a, "Giro");
+    assert_eq!(giro.kind, AccountKind::Cash);
+    assert_eq!(giro.owner, "Anna");
+    assert_eq!(giro.initial_balance_cents, Some(5));
+    let giro = account(&b, "Giro");
+    assert_eq!(giro.kind, AccountKind::Checking);
+    assert_eq!(giro.owner, "");
+    assert_eq!(giro.initial_balance_cents, None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #2164 review: a manual loan saved without an original amount stores the
+/// anchor balance in its place; that is no edit and leaves an amount entered
+/// on another device alone.
+#[test]
+fn a_loan_saved_without_an_original_amount_keeps_the_other_devices_amount() {
+    let dir = temp_dir("loan-anchor-amount");
+    let key = vec![7u8; 32];
+    let a = open(&dir, "a.db");
+    let b = open(&dir, "b.db");
+    let setup = |original: Option<i64>| crate::loans::LoanSetup {
+        name: "Autokredit".into(),
+        original_cents: original,
+        anchor_date: "2026-01-31".into(),
+        anchor_balance_cents: 9_000_00,
+        interest_rate_ppm: None,
+        match_expr: String::new(),
+    };
+    let id = a.create_manual_loan(setup(None)).unwrap();
+    b.merge_other_vault(a.file_path(), key.clone()).unwrap();
+    let id_b = account(&b, "Autokredit").id;
+    b.set_account_initial_balance(id_b, Some(15_000_00))
+        .unwrap();
+    tick();
+    a.update_manual_loan(id, setup(None)).unwrap();
+    sync_both_ways(&a, &b);
+    for v in [&a, &b] {
+        assert_eq!(
+            account(v, "Autokredit").initial_balance_cents,
+            Some(15_000_00)
+        );
+    }
     let _ = std::fs::remove_dir_all(dir);
 }

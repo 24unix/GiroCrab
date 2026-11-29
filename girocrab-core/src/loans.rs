@@ -488,12 +488,19 @@ impl Vault {
             "UPDATE accounts SET name = ?1, name_ms = ?2 WHERE id = ?3",
             params![s.name, now, id],
         )?;
-        // the original amount syncs like the name (#2164); the same amount is no edit
+        // an original amount the user entered syncs like the name (#2164); the
+        // same amount is no edit, and the anchor balance in its place is not stamped
         conn.execute(
             "UPDATE accounts SET initial_balance_cents = ?2,
-                    initial_balance_ms = max(initial_balance_ms + 1, ?3)
+                    initial_balance_ms = CASE WHEN ?4 THEN max(initial_balance_ms + 1, ?3)
+                                              ELSE initial_balance_ms END
               WHERE id = ?1 AND initial_balance_cents IS NOT ?2",
-            params![id, s.original_cents.unwrap_or(s.anchor_balance_cents), now],
+            params![
+                id,
+                s.original_cents.unwrap_or(s.anchor_balance_cents),
+                now,
+                s.original_cents.is_some()
+            ],
         )?;
         conn.execute(
             "INSERT INTO loan_terms(account_id, anchor_date, anchor_balance_cents, interest_rate_ppm, match_expr)
