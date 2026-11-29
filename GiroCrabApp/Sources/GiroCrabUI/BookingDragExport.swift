@@ -135,13 +135,18 @@ struct BookingDragItem: @unchecked Sendable {
         guard json else { return provider }
         provider.registerDataRepresentation(forTypeIdentifier: UTType.girocrabTransactions.identifier,
                                             visibility: .all) { completion in
-            let task = Task {
+            let task = Task { @MainActor in
                 do {
                     var export = self.export
                     let withDocuments = bookings.filter { $0.documentCount > 0 }.map(\.id)
                     if let documents, !withDocuments.isEmpty { export.attach(await documents(withDocuments)) }
-                    guard await allowed() else { throw CocoaError(.userCancelled) }
-                    completion(try export.json(), nil)
+                    // Encoding (up to `documentByteLimit` as base64) stays off the main actor.
+                    let finished = export
+                    let json = try await Task.detached { try finished.json() }.value
+                    // Check and hand-over in one main-actor step, no `await` in between: privacy mode or a
+                    // vault lock cannot slip in after the check and still release the JSON (CWE-367).
+                    guard allowed() else { throw CocoaError(.userCancelled) }
+                    completion(json, nil)
                 } catch {
                     completion(nil, error)
                 }

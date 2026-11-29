@@ -580,6 +580,9 @@ struct DayCardRow: View {
                     #if os(macOS)
                     // The payload is read when a row drag starts outside the selectable text; in privacy mode
                     // the JSON would carry every field and document, so only the ids for the sidebar go along.
+                    // The start uses `allowsWholeBookingCopy` (privacy and report mode); when another app later
+                    // asks for the JSON, `BookingDragItem` checks `exportAllowed` again (privacy mode, locked vault),
+                    // since the view's redaction environment is not available there.
                     .onDrag { model.dragItem(for: b).itemProvider(json: redaction.allowsWholeBookingCopy) }
                     #endif
             if !isLast || density == .compact {
