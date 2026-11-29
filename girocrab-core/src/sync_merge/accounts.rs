@@ -362,7 +362,7 @@ pub(crate) fn merge_accounts(
 /// (#2164). Only an edit travels (stamp > 0): the newer one wins, an equal
 /// stamp the larger value, so both sides end up identical; values neither side
 /// edited stay as they are (they may differ from before the stamps). Inserted
-/// accounts brought values and stamps with them; deleted rows of the other vault
+/// accounts brought values and stamps with them; deleted rows on either side
 /// take no part (a MoneyMoney twin's tombstone maps onto the live bank account).
 /// Runs after bookings, depot values, Sachwerte and loans are merged: a new
 /// kind moves the account into its section and revalues it like a local edit.
@@ -395,28 +395,30 @@ pub(crate) fn merge_kind_owner_amount(
         let Some(&id) = acc_map.get(&oid) else {
             continue;
         };
-        let (mine_kind, mine_kind_ms, mine_owner, mine_owner_ms, mine_amount, mine_amount_ms): (
-            String,
-            i64,
-            String,
-            i64,
-            Option<i64>,
-            i64,
-        ) = conn.query_row(
-            "SELECT kind, kind_ms, owner, owner_ms, initial_balance_cents, initial_balance_ms
-               FROM accounts WHERE id = ?1",
-            [id],
-            |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                ))
-            },
-        )?;
+        // a locally deleted account takes no edits either
+        #[allow(clippy::type_complexity)]
+        let mine: Option<(String, i64, String, i64, Option<i64>, i64)> = conn
+            .query_row(
+                "SELECT kind, kind_ms, owner, owner_ms, initial_balance_cents, initial_balance_ms
+                   FROM accounts WHERE id = ?1 AND deleted_ms IS NULL",
+                [id],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((mine_kind, mine_kind_ms, mine_owner, mine_owner_ms, mine_amount, mine_amount_ms)) =
+            mine
+        else {
+            continue;
+        };
         let mut values_changed = false;
         if wins(&owner, owner_ms, &mine_owner, mine_owner_ms) {
             conn.execute(

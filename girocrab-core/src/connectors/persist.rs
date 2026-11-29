@@ -518,7 +518,8 @@ pub(crate) fn store_fetch(
                         }
                     }
                     // Bank name / owner learned later (e.g. "C24" instead of the
-                    // generic "Bank per PSD2"); never overwrite what is set.
+                    // generic "Bank per PSD2"); never overwrite what is set, nor
+                    // an owner the user cleared (owner_ms > 0, #2164).
                     if bank_name != generic_bank_name {
                         tx.execute(
                             "UPDATE accounts SET bank_name = ?1 WHERE id = ?2 AND bank_name IN (?3, '')",
@@ -527,7 +528,7 @@ pub(crate) fn store_fetch(
                     }
                     if !acc.owner.is_empty() {
                         tx.execute(
-                            "UPDATE accounts SET owner = ?1 WHERE id = ?2 AND IFNULL(owner, '') = ''",
+                            "UPDATE accounts SET owner = ?1 WHERE id = ?2 AND IFNULL(owner, '') = '' AND owner_ms = 0",
                             params![acc.owner, id],
                         )?;
                     }

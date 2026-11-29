@@ -1772,6 +1772,56 @@ fn a_kind_the_user_picked_is_not_overwritten_by_a_fetch() {
     std::fs::remove_file(path).ok();
 }
 
+/// #2164 review: an owner the user cleared stays cleared when the bank reports
+/// one; an owner nobody edited is still filled in.
+#[test]
+fn an_owner_the_user_cleared_is_not_refilled_by_a_fetch() {
+    let (v, path) = demo_vault();
+    let conn = v
+        .add_bank_connection(ConnectorKind::EnableBanking, String::new(), "Bank".into())
+        .unwrap();
+    let fetch = |ext: &str, owner: &str| {
+        store_fetch(
+            &v,
+            ConnectorKind::EnableBanking,
+            conn,
+            FetchResult {
+                accounts: vec![RemoteAccount {
+                    external_ref: ext.into(),
+                    name: ext.into(),
+                    owner: owner.into(),
+                    iban: String::new(),
+                    account_number: String::new(),
+                    currency: "EUR".into(),
+                    kind: AccountKind::Checking,
+                    balance_cents: 0,
+                    balance_date: "2026-11-11".into(),
+                }],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    };
+    let owner_of = |ext: &str| -> (i64, String) {
+        v.db()
+            .unwrap()
+            .query_row(
+                "SELECT id, owner FROM accounts WHERE external_ref = ?1",
+                [ext],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    fetch("C", "Max Mustermann");
+    fetch("U", "");
+    v.set_account_owner(owner_of("C").0, String::new()).unwrap();
+    fetch("C", "Max Mustermann");
+    fetch("U", "Erika Mustermann");
+    assert_eq!(owner_of("C").1, "");
+    assert_eq!(owner_of("U").1, "Erika Mustermann");
+    std::fs::remove_file(path).ok();
+}
+
 /// #1002: a stored Festgeld stays one when a later retrieval reports the account as Savings.
 #[test]
 fn stored_time_deposit_is_not_turned_back_into_savings() {

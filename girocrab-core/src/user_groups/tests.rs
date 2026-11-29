@@ -2360,3 +2360,37 @@ fn a_loan_saved_without_an_original_amount_keeps_an_entered_one() {
     assert_eq!(amount(&b), Some(15_000_00));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// #2164 review: an edit from a device that has not seen a deletion yet does
+/// not land on the local tombstone (and is no change to reload for).
+#[test]
+fn edits_do_not_reach_a_locally_deleted_account() {
+    let dir = temp_dir("kind-owner-tombstone");
+    let a = open(&dir, "a.db");
+    let b = open(&dir, "b.db");
+    let ia = seed(&a);
+    let ib = seed(&b);
+    tick();
+    b.db()
+        .unwrap()
+        .execute(
+            "UPDATE accounts SET deleted_ms = ?1 WHERE id = ?2",
+            params![crate::dates::now_ms(), ib[2]],
+        )
+        .unwrap();
+    tick();
+    a.set_account_owner(ia[2], "Anna".into()).unwrap();
+    let st = b.merge_other_vault(a.file_path(), vec![7u8; 32]).unwrap();
+    assert_eq!(st.groups_updated, 0);
+    let (owner, owner_ms): (String, i64) = b
+        .db()
+        .unwrap()
+        .query_row(
+            "SELECT owner, owner_ms FROM accounts WHERE id = ?1",
+            [ib[2]],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((owner.as_str(), owner_ms), ("", 0));
+    let _ = std::fs::remove_dir_all(dir);
+}
