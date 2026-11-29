@@ -1611,12 +1611,31 @@ fn prepared_demo_vault(setting: Option<String>, fresh: bool) -> Result<Option<St
     Ok(Some(path))
 }
 
+/// Where a fresh demo is made: the throw-away file in the temp dir, but never the file
+/// GIROCRAB_DEMO_VAULT names (it is deleted and seeded anew, a prepared vault would be lost).
+fn fresh_demo_path(setting: Option<&str>) -> std::path::PathBuf {
+    let dir = std::env::temp_dir();
+    let usual = dir.join("GiroCrab-Demo.girocrab");
+    let same = |a: &std::path::Path, b: &std::path::Path| match (a.canonicalize(), b.canonicalize())
+    {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    };
+    match setting.filter(|p| !p.is_empty()) {
+        Some(p) if same(std::path::Path::new(p), &usual) => {
+            dir.join("GiroCrab-Demo-frisch.girocrab")
+        }
+        _ => usual,
+    }
+}
+
 fn open_demo(fresh: bool) -> R {
     // the socket never serves the demo (AppModel+LocalApi.swift › localApiTarget)
     crate::local_api::stop();
     remove_quicklook_files();
-    let prepared = prepared_demo_vault(std::env::var("GIROCRAB_DEMO_VAULT").ok(), fresh)?;
-    let path = std::env::temp_dir().join("GiroCrab-Demo.girocrab");
+    let setting = std::env::var("GIROCRAB_DEMO_VAULT").ok();
+    let prepared = prepared_demo_vault(setting.clone(), fresh)?;
+    let path = fresh_demo_path(setting.as_deref());
     if prepared.is_none() {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
@@ -3921,6 +3940,20 @@ mod tests {
     }
 
     /// GIROCRAB_DEMO_VAULT (#2148): only where the Mac reads it, and never as a new empty vault.
+    #[test]
+    fn a_fresh_demo_never_replaces_the_prepared_vault() {
+        let usual = std::env::temp_dir().join("GiroCrab-Demo.girocrab");
+        assert_eq!(fresh_demo_path(None), usual);
+        assert_eq!(fresh_demo_path(Some("")), usual);
+        assert_eq!(fresh_demo_path(Some("/somewhere/else.girocrab")), usual);
+        let named = fresh_demo_path(Some(&usual.display().to_string()));
+        assert_ne!(
+            named, usual,
+            "the file GIROCRAB_DEMO_VAULT names is never deleted"
+        );
+        assert_eq!(named.parent(), usual.parent());
+    }
+
     #[test]
     fn prepared_demo_vault_only_when_asked_and_present() {
         let file = std::env::temp_dir().join(format!(
