@@ -99,15 +99,20 @@ struct BookingDragExport: Codable, Equatable {
 /// documents are read then, never for the sidebar.
 struct BookingDragItem: @unchecked Sendable {
     typealias DocumentReader = @MainActor ([Int64]) async -> [Int64: [BookingDragExport.Document]]
+    typealias Permission = @MainActor () -> Bool
 
     let bookings: [Booking]
     let accounts: [Int64: Account]
     /// Reads the documents of the given bookings (`AppModel.dragDocuments`); nil = without documents.
     let documents: DocumentReader?
+    /// Checked again when another app asks for the JSON: privacy mode may have been switched on since the drag began.
+    let allowed: Permission
 
-    init(bookings: [Booking], accounts: [Int64: Account], documents: DocumentReader? = nil) {
+    init(bookings: [Booking], accounts: [Int64: Account], allowed: @escaping Permission = { true },
+         documents: DocumentReader? = nil) {
         self.bookings = bookings
         self.accounts = accounts
+        self.allowed = allowed
         self.documents = documents
     }
 
@@ -116,7 +121,8 @@ struct BookingDragItem: @unchecked Sendable {
     /// The JSON model, without documents.
     var export: BookingDragExport { BookingDragExport(bookings: bookings, accounts: accounts) }
 
-    func itemProvider() -> NSItemProvider {
+    /// `json: false` (privacy mode): only the booking ids for the sidebar's categories, no booking data.
+    func itemProvider(json: Bool = true) -> NSItemProvider {
         // The sidebar reads the drag pasteboard for hover and loads NSString on drop.
         // Register the text directly so both work when the item also offers JSON.
         let text = BookingDrag.payload(ids)
@@ -126,6 +132,7 @@ struct BookingDragItem: @unchecked Sendable {
             completion(Data(text.utf8), nil)
             return nil
         }
+        guard json else { return provider }
         provider.registerDataRepresentation(forTypeIdentifier: UTType.girocrabTransactions.identifier,
                                             visibility: .all) { completion in
             let task = Task {
@@ -133,6 +140,7 @@ struct BookingDragItem: @unchecked Sendable {
                     var export = self.export
                     let withDocuments = bookings.filter { $0.documentCount > 0 }.map(\.id)
                     if let documents, !withDocuments.isEmpty { export.attach(await documents(withDocuments)) }
+                    guard await allowed() else { throw CocoaError(.userCancelled) }
                     completion(try export.json(), nil)
                 } catch {
                     completion(nil, error)

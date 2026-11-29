@@ -579,11 +579,8 @@ struct DayCardRow: View {
                     .contextMenu { rowMenu(b) }
                     #if os(macOS)
                     // The payload is read when a row drag starts outside the selectable text; in privacy mode
-                    // it would carry every field and document, so nothing is handed over.
-                    .onDrag {
-                        guard redaction.allowsWholeBookingCopy else { return NSItemProvider() }
-                        return model.dragItem(for: b).itemProvider()
-                    }
+                    // the JSON would carry every field and document, so only the ids for the sidebar go along.
+                    .onDrag { model.dragItem(for: b).itemProvider(json: redaction.allowsWholeBookingCopy) }
                     #endif
             if !isLast || density == .compact {
                 Divider()
