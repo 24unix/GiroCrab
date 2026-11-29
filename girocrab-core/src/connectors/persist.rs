@@ -565,9 +565,9 @@ pub(crate) fn store_fetch(
                         let (group, sym, order) = group_for(acc.kind);
                         let gid = Vault::ensure_group(&tx, group, sym, order)?;
                         let changed = tx.execute(
-                            // a symbol the user picked (symbol_ms > 0) stays; the new
-                            // kind is stamped so it syncs like an edit (#2164)
-                            "UPDATE accounts SET kind = ?1, sf_symbol = CASE WHEN symbol_ms > 0 THEN sf_symbol ELSE ?2 END, group_id = ?3, kind_ms = max(kind_ms + 1, strftime('%s','now') * 1000) WHERE id = ?4 AND kind <> ?1 AND NOT (?1 = 'savings' AND kind IN ('time_deposit', 'building_savings'))",
+                            // a symbol the user picked (symbol_ms > 0) stays, and so
+                            // does a kind the user picked (kind_ms > 0, #2164)
+                            "UPDATE accounts SET kind = ?1, sf_symbol = CASE WHEN symbol_ms > 0 THEN sf_symbol ELSE ?2 END, group_id = ?3 WHERE id = ?4 AND kind <> ?1 AND kind_ms = 0 AND NOT (?1 = 'savings' AND kind IN ('time_deposit', 'building_savings'))",
                             params![acc.kind.as_str(), acc.kind.sf_symbol(), gid, id],
                         )?;
                         if changed > 0 {
@@ -3066,21 +3066,23 @@ fn adopt_unlinked(
             "UPDATE accounts SET connection_id = ?1, external_ref = ?2 WHERE id = ?3",
             params![connection_id, acc.external_ref, id],
         )?;
-        let stored: String =
-            tx.query_row("SELECT kind FROM accounts WHERE id = ?1", [id], |r| {
-                r.get(0)
-            })?;
-        // like in the update of linked accounts in `store_fetch`
-        let kept = acc.kind == AccountKind::Savings
-            && matches!(stored.as_str(), "time_deposit" | "building_savings");
+        let (stored, picked): (String, bool) = tx.query_row(
+            "SELECT kind, kind_ms > 0 FROM accounts WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        // like in the update of linked accounts in `store_fetch`: a kind the
+        // user picked stays (#2164)
+        let kept = picked
+            || (acc.kind == AccountKind::Savings
+                && matches!(stored.as_str(), "time_deposit" | "building_savings"));
         if !kept && stored != acc.kind.as_str() {
             let (group, sym, order) = group_for(acc.kind);
             let gid = Vault::ensure_group(tx, group, sym, order)?;
             tx.execute(
-                // a symbol the user picked (symbol_ms > 0) stays; the new kind
-                // is stamped so it syncs like an edit (#2164)
+                // a symbol the user picked (symbol_ms > 0) stays
                 "UPDATE accounts SET kind = ?1, sf_symbol = CASE WHEN symbol_ms > 0 THEN sf_symbol ELSE ?2 END,
-                        group_id = ?3, kind_ms = max(kind_ms + 1, strftime('%s','now') * 1000) WHERE id = ?4",
+                        group_id = ?3 WHERE id = ?4",
                 params![acc.kind.as_str(), acc.kind.sf_symbol(), gid, id],
             )?;
             // a history imported while it was another kind counts now (#578)

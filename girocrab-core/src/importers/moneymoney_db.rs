@@ -3818,10 +3818,19 @@ impl ImportCtx<'_> {
         let (group, sym, order) = group_for(kind);
         let gid = Vault::ensure_group(conn, group, sym, order)?;
         conn.execute(
-            // a changed kind is stamped so it syncs like an edit (#2164)
-            "UPDATE accounts SET kind_ms = CASE WHEN kind IS ?1 THEN kind_ms ELSE max(kind_ms + 1, strftime('%s','now') * 1000) END,
-                    kind = ?1, sf_symbol = CASE WHEN symbol_ms > 0 THEN sf_symbol ELSE ?2 END, group_id = ?3, balance_cents = ?4, balance_date = ?5 WHERE id = ?6",
-            params![kind.as_str(), kind.sf_symbol(), gid, r.balance_cents, r.balance_date, account_id],
+            // a kind the user picked (kind_ms > 0) stays, with its section (#2164)
+            "UPDATE accounts SET kind = CASE WHEN kind_ms > 0 THEN kind ELSE ?1 END,
+                    sf_symbol = CASE WHEN symbol_ms > 0 OR kind_ms > 0 THEN sf_symbol ELSE ?2 END,
+                    group_id = CASE WHEN kind_ms > 0 THEN group_id ELSE ?3 END,
+                    balance_cents = ?4, balance_date = ?5 WHERE id = ?6",
+            params![
+                kind.as_str(),
+                kind.sf_symbol(),
+                gid,
+                r.balance_cents,
+                r.balance_date,
+                account_id
+            ],
         )?;
         if kind == AccountKind::Loan {
             Vault::derive_initial_balance(conn, account_id)?;

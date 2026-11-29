@@ -2334,7 +2334,8 @@ fn a_loan_saved_without_an_original_amount_keeps_the_other_devices_amount() {
         name: "Autokredit".into(),
         original_cents: original,
         anchor_date: "2026-01-31".into(),
-        anchor_balance_cents: 9_000_00,
+        // larger than the entered amount: it must not win a tie by value
+        anchor_balance_cents: 20_000_00,
         interest_rate_ppm: None,
         match_expr: String::new(),
     };
@@ -2344,6 +2345,8 @@ fn a_loan_saved_without_an_original_amount_keeps_the_other_devices_amount() {
     b.set_account_initial_balance(id_b, Some(15_000_00))
         .unwrap();
     tick();
+    sync_both_ways(&a, &b);
+    // saved again on A without an amount: the anchor balance takes its place
     a.update_manual_loan(id, setup(None)).unwrap();
     sync_both_ways(&a, &b);
     for v in [&a, &b] {
