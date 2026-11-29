@@ -615,7 +615,7 @@ fn call(method: &str, a: &Value) -> R {
                 "amounts_to_save": draft.amounts_to_save.map(|parts| parts.iter().map(i64::to_string).collect::<Vec<_>>()),
             }))
         }
-        "open_demo" => open_demo(),
+        "open_demo" => open_demo(arg::<Option<bool>>(a, "fresh")?.unwrap_or(false)),
         "connector_kind_key" => ok(girocrab_core::banking_gate::connector_kind_key(arg(
             a, "kind",
         )?)),
@@ -1595,16 +1595,27 @@ pub fn remove_quicklook_files() {
 }
 
 /// `AppModel.makeDemoVault`: throw-away vault in the temp dir with fixed key.
-fn open_demo() -> R {
+/// (developer) GIROCRAB_DEMO_VAULT=<file>: a ready demo vault (e.g. 30k bookings from
+/// `OUT=<file> cargo run --release --example category_perf`) opened as is, for profiling.
+/// AppModel.swift reads it only in openDemoVault (`--demo-seed`, „Demo anzeigen“, the end of the
+/// lock preview, a cancelled unlock); the first start without real data and an empty own vault
+/// make a fresh demo there (makeDemoVault): `fresh`. A path that does not exist is refused
+/// instead of becoming a new, empty vault (a typo would measure an empty list).
+fn prepared_demo_vault(setting: Option<String>, fresh: bool) -> Result<Option<String>, String> {
+    let Some(path) = setting.filter(|p| !p.is_empty() && !fresh) else {
+        return Ok(None);
+    };
+    if !std::path::Path::new(&path).is_file() {
+        return Err(format!("GIROCRAB_DEMO_VAULT: {path} gibt es nicht."));
+    }
+    Ok(Some(path))
+}
+
+fn open_demo(fresh: bool) -> R {
     // the socket never serves the demo (AppModel+LocalApi.swift › localApiTarget)
     crate::local_api::stop();
     remove_quicklook_files();
-    // (developer) GIROCRAB_DEMO_VAULT=<file>: a ready demo vault (e.g. 30k bookings from
-    // `OUT=<file> cargo run --release --example category_perf`) opened as is, for profiling
-    // (AppModel.swift › openDemoVault).
-    let prepared = std::env::var("GIROCRAB_DEMO_VAULT")
-        .ok()
-        .filter(|p| !p.is_empty());
+    let prepared = prepared_demo_vault(std::env::var("GIROCRAB_DEMO_VAULT").ok(), fresh)?;
     let path = std::env::temp_dir().join("GiroCrab-Demo.girocrab");
     if prepared.is_none() {
         for suffix in ["", "-wal", "-shm"] {
@@ -3907,6 +3918,32 @@ mod tests {
         assert_eq!(account(&fresh)["balance_cents"], json!(-400_000 + whole));
         drop(v);
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// GIROCRAB_DEMO_VAULT (#2148): only where the Mac reads it, and never as a new empty vault.
+    #[test]
+    fn prepared_demo_vault_only_when_asked_and_present() {
+        let file = std::env::temp_dir().join(format!(
+            "girocrab-demo-vorbereitet-{}.girocrab",
+            std::process::id()
+        ));
+        std::fs::write(&file, "x").unwrap();
+        let set = Some(file.display().to_string());
+        assert_eq!(prepared_demo_vault(set.clone(), false), Ok(set.clone()));
+        assert_eq!(
+            prepared_demo_vault(set.clone(), true),
+            Ok(None),
+            "first start / empty vault: fresh demo"
+        );
+        assert_eq!(prepared_demo_vault(None, false), Ok(None));
+        assert_eq!(prepared_demo_vault(Some(String::new()), false), Ok(None));
+        let typo = Some(format!("{}x", file.display()));
+        assert!(
+            prepared_demo_vault(typo, false)
+                .unwrap_err()
+                .contains("gibt es nicht")
+        );
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]
