@@ -371,85 +371,108 @@ pub(crate) fn merge_kind_owner_amount(
     conn: &Connection,
     acc_map: &HashMap<i64, i64>,
 ) -> CoreResult<u32> {
-    #[allow(clippy::type_complexity)]
-    let rows: Vec<(i64, String, i64, String, i64, Option<i64>, i64)> = conn
+    let rows: Vec<(i64, KindOwnerAmount)> = conn
         .prepare(
             "SELECT id, kind, kind_ms, owner, owner_ms, initial_balance_cents, initial_balance_ms
                FROM other.accounts
               WHERE deleted_ms IS NULL AND (kind_ms > 0 OR owner_ms > 0 OR initial_balance_ms > 0)",
         )?
-        .query_map([], |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-                r.get(6)?,
-            ))
-        })?
+        .query_map([], |r| Ok((r.get(0)?, read_kind_owner_amount(r, 1)?)))?
         .collect::<Result<_, _>>()?;
     let mut changed = 0u32;
-    for (oid, kind, kind_ms, owner, owner_ms, amount, amount_ms) in rows {
+    for (oid, theirs) in rows {
         let Some(&id) = acc_map.get(&oid) else {
             continue;
         };
-        // a locally deleted account takes no edits either
-        #[allow(clippy::type_complexity)]
-        let mine: Option<(String, i64, String, i64, Option<i64>, i64)> = conn
-            .query_row(
-                "SELECT kind, kind_ms, owner, owner_ms, initial_balance_cents, initial_balance_ms
-                   FROM accounts WHERE id = ?1 AND deleted_ms IS NULL",
-                [id],
-                |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let Some((mine_kind, mine_kind_ms, mine_owner, mine_owner_ms, mine_amount, mine_amount_ms)) =
-            mine
-        else {
-            continue;
+        // a MoneyMoney twin folded here, edited on a device that hadn't folded
+        // it yet: the edit goes on to the bank account, like the note
+        let target = match crate::sync_merge::twins::folded_into(conn, id)? {
+            Some(bank) => bank,
+            None => id,
         };
-        let mut values_changed = false;
-        if wins(&owner, owner_ms, &mine_owner, mine_owner_ms) {
-            conn.execute(
-                "UPDATE accounts SET owner = ?2, owner_ms = ?3 WHERE id = ?1",
-                params![id, owner, owner_ms],
-            )?;
-            values_changed |= owner != mine_owner;
-        }
-        // display only: nothing is recomputed from it; no amount is the smaller value
-        if wins(&amount, amount_ms, &mine_amount, mine_amount_ms) {
-            conn.execute(
-                "UPDATE accounts SET initial_balance_cents = ?2, initial_balance_ms = ?3 WHERE id = ?1",
-                params![id, amount, amount_ms],
-            )?;
-            values_changed |= amount != mine_amount;
-        }
-        if wins(&kind, kind_ms, &mine_kind, mine_kind_ms) {
-            if kind == mine_kind {
-                conn.execute(
-                    "UPDATE accounts SET kind_ms = ?2 WHERE id = ?1",
-                    params![id, kind_ms],
-                )?;
-            } else {
-                let kind = crate::models::AccountKind::from_str(&kind);
-                crate::vault::Vault::apply_account_kind(conn, id, kind, Some(kind_ms))?;
-                values_changed = true;
-            }
-        }
-        changed += u32::from(values_changed);
+        changed += u32::from(apply_kind_owner_amount(conn, target, theirs)?);
     }
     Ok(changed)
+}
+
+/// Kind, stamp, owner, stamp, original amount, stamp of an account row.
+type KindOwnerAmount = (String, i64, String, i64, Option<i64>, i64);
+
+fn read_kind_owner_amount(r: &rusqlite::Row<'_>, at: usize) -> rusqlite::Result<KindOwnerAmount> {
+    Ok((
+        r.get(at)?,
+        r.get(at + 1)?,
+        r.get(at + 2)?,
+        r.get(at + 3)?,
+        r.get(at + 4)?,
+        r.get(at + 5)?,
+    ))
+}
+
+/// A MoneyMoney twin folded into `bank` passes its kind, owner and original
+/// amount on by the merge's rules, like its note and archive state (#2164).
+pub(crate) fn pass_kind_owner_amount_on(conn: &Connection, twin: i64, bank: i64) -> CoreResult<()> {
+    let theirs = conn.query_row(
+        // includes soft-deleted rows (a folded twin)
+        "SELECT kind, kind_ms, owner, owner_ms, initial_balance_cents, initial_balance_ms
+           FROM accounts WHERE id = ?1",
+        [twin],
+        |r| read_kind_owner_amount(r, 0),
+    )?;
+    apply_kind_owner_amount(conn, bank, theirs)?;
+    Ok(())
+}
+
+/// Applies the stamped values that win (`wins`) to the live account `id`; a
+/// new kind moves and revalues it like a local edit. Whether a value changed.
+fn apply_kind_owner_amount(
+    conn: &Connection,
+    id: i64,
+    (kind, kind_ms, owner, owner_ms, amount, amount_ms): KindOwnerAmount,
+) -> CoreResult<bool> {
+    // a locally deleted account takes no edits either
+    let mine: Option<KindOwnerAmount> = conn
+        .query_row(
+            "SELECT kind, kind_ms, owner, owner_ms, initial_balance_cents, initial_balance_ms
+               FROM accounts WHERE id = ?1 AND deleted_ms IS NULL",
+            [id],
+            |r| read_kind_owner_amount(r, 0),
+        )
+        .optional()?;
+    let Some((mine_kind, mine_kind_ms, mine_owner, mine_owner_ms, mine_amount, mine_amount_ms)) =
+        mine
+    else {
+        return Ok(false);
+    };
+    let mut values_changed = false;
+    if wins(&owner, owner_ms, &mine_owner, mine_owner_ms) {
+        conn.execute(
+            "UPDATE accounts SET owner = ?2, owner_ms = ?3 WHERE id = ?1",
+            params![id, owner, owner_ms],
+        )?;
+        values_changed |= owner != mine_owner;
+    }
+    // display only: nothing is recomputed from it; no amount is the smaller value
+    if wins(&amount, amount_ms, &mine_amount, mine_amount_ms) {
+        conn.execute(
+            "UPDATE accounts SET initial_balance_cents = ?2, initial_balance_ms = ?3 WHERE id = ?1",
+            params![id, amount, amount_ms],
+        )?;
+        values_changed |= amount != mine_amount;
+    }
+    if wins(&kind, kind_ms, &mine_kind, mine_kind_ms) {
+        if kind == mine_kind {
+            conn.execute(
+                "UPDATE accounts SET kind_ms = ?2 WHERE id = ?1",
+                params![id, kind_ms],
+            )?;
+        } else {
+            let kind = crate::models::AccountKind::from_str(&kind);
+            crate::vault::Vault::apply_account_kind(conn, id, kind, Some(kind_ms))?;
+            values_changed = true;
+        }
+    }
+    Ok(values_changed)
 }
 
 /// Whether the other side's stamped value replaces ours: a newer edit, or the

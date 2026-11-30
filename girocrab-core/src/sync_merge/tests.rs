@@ -4886,6 +4886,76 @@ fn bank_label_of_a_twin_goes_with_the_fold() {
     );
 }
 
+/// Kind, owner and whether both carry a stamp, of account `id`.
+fn kind_owner(v: &Vault, id: i64) -> String {
+    text(
+        v,
+        &format!(
+            "SELECT kind || ':' || owner || ':' || (kind_ms > 0 AND owner_ms > 0)
+               FROM accounts WHERE id = {id}"
+        ),
+    )
+}
+
+/// #2164 review: a kind and owner picked on a twin that is still live go with
+/// it when it is folded, like its note.
+#[test]
+fn kind_and_owner_of_a_twin_go_with_the_fold() {
+    let dir = temp_dir("twin-kind-fold");
+    let a = open(&dir, "a.db");
+    let ca = comdirect(&a);
+    let twin = giro(&a, ca, MM_GIRO, &["mm-1", "mm-2"]);
+    a.set_account_kind(twin, crate::models::AccountKind::Savings)
+        .unwrap();
+    a.set_account_owner(twin, "Anna".into()).unwrap();
+    let bank = giro(&a, ca, "API1", &["mm-1", "mm-2", "b1"]);
+    drop(a);
+    let a = open(&dir, "a.db");
+    assert_eq!(
+        n(
+            &a,
+            &format!("SELECT deleted_ms IS NOT NULL FROM accounts WHERE id = {twin}")
+        ),
+        1,
+        "the twin is folded"
+    );
+    assert_eq!(kind_owner(&a, bank), "savings:Anna:1");
+}
+
+/// #2164 review: a kind and owner set on the twin by a device that hadn't
+/// folded it yet reach the bank account the twin was folded into here; a newer
+/// edit on the bank account stays.
+#[test]
+fn kind_and_owner_on_an_already_folded_twin_reach_the_bank_account() {
+    let dir = temp_dir("twin-kind");
+    let (a, b) = (open(&dir, "a.db"), open(&dir, "b.db"));
+    let ca = comdirect(&a);
+    let cb = comdirect(&b);
+    giro(&a, ca, MM_GIRO, &["mm-1", "mm-2"]);
+    let bank = giro(&a, ca, "API1", &["mm-1", "mm-2", "b1"]);
+    let twin = giro(&b, cb, MM_GIRO, &["mm-1", "mm-2"]);
+    for v in [&a, &b] {
+        exec(v, "UPDATE bank_connections SET created_ms = 1");
+        exec(v, "UPDATE accounts SET created_ms = 1");
+    }
+    drop(a);
+    let a = open(&dir, "a.db");
+    b.set_account_kind(twin, crate::models::AccountKind::Savings)
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    b.set_account_owner(twin, "Anna".into()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    a.set_account_owner(bank, "Ben".into()).unwrap();
+    merge(&a, &b);
+    assert_eq!(
+        text(
+            &a,
+            &format!("SELECT kind || ':' || owner FROM accounts WHERE id = {bank}")
+        ),
+        "savings:Ben"
+    );
+}
+
 /// Archive time, stamp and #998 mark of account `id` as `unix:ms:unknown`
 /// (`-` = active).
 fn archive_state(v: &Vault, id: i64) -> String {
