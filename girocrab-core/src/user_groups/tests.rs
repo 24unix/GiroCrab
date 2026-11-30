@@ -2358,16 +2358,17 @@ fn unedited_differences_stay_as_they_are() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// #2164 review: a manual loan saved without an original amount stores the
-/// anchor balance in its place; that is derived, not an edit: it never
-/// replaces an amount entered on another device, before or after a sync.
+/// #2164 review: a new manual loan without an original amount stores the
+/// anchor balance in its place; that is derived, not an edit, and never
+/// replaces an amount entered on another device. Emptying the field in the
+/// editor of an existing loan is an edit: the anchor balance takes the place
+/// of the entered amount, also on the other devices.
 #[test]
-fn a_loan_saved_without_an_original_amount_keeps_an_entered_one() {
+fn a_loan_amount_cleared_in_the_editor_syncs_a_derived_one_does_not() {
     let dir = temp_dir("loan-anchor-amount");
     let key = vec![7u8; 32];
     let a = open(&dir, "a.db");
     let b = open(&dir, "b.db");
-    // anchors larger than the entered amount: they must not win a tie by value
     let setup = |anchor: i64| crate::loans::LoanSetup {
         name: "Autokredit".into(),
         original_cents: None,
@@ -2377,24 +2378,28 @@ fn a_loan_saved_without_an_original_amount_keeps_an_entered_one() {
         match_expr: String::new(),
     };
     let amount = |v: &Vault| account(v, "Autokredit").initial_balance_cents;
+    // created on A without an amount: derived, B's entry wins
     let id = a.create_manual_loan(setup(20_000_00)).unwrap();
     b.merge_other_vault(a.file_path(), key.clone()).unwrap();
     let id_b = account(&b, "Autokredit").id;
-    b.set_account_initial_balance(id_b, Some(15_000_00))
-        .unwrap();
     tick();
-    // A, not synced yet, saves a new anchor
-    a.update_manual_loan(id, setup(25_000_00)).unwrap();
+    b.set_account_initial_balance(id_b, Some(25_000_00))
+        .unwrap();
     sync_both_ways(&a, &b);
     for v in [&a, &b] {
-        assert_eq!(amount(v), Some(15_000_00));
+        assert_eq!(amount(v), Some(25_000_00));
     }
-    // A, synced now, saves again without an amount
+    // a new Stand on A keeps it
     tick();
-    a.update_manual_loan(id, setup(30_000_00)).unwrap();
-    assert_eq!(amount(&a), Some(15_000_00));
+    a.set_loan_anchor(id, "2026-06-30".into(), 18_000_00)
+        .unwrap();
+    assert_eq!(amount(&a), Some(25_000_00));
+    // A empties the field in the editor: the anchor balance, on both devices
+    tick();
+    a.update_manual_loan(id, setup(17_000_00)).unwrap();
+    assert_eq!(amount(&a), Some(17_000_00));
     sync_both_ways(&a, &b);
-    assert_eq!(amount(&b), Some(15_000_00));
+    assert_eq!(amount(&b), Some(17_000_00));
     let _ = std::fs::remove_dir_all(dir);
 }
 

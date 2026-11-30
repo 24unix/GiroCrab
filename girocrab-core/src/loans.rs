@@ -482,15 +482,19 @@ pub(crate) fn refresh_all(conn: &Connection) -> CoreResult<()> {
 }
 
 impl Vault {
-    fn store_setup(conn: &Connection, id: i64, s: &LoanSetup) -> CoreResult<()> {
+    /// `editor`: an editor save of an existing loan. There a missing original
+    /// amount means the user emptied the field (the editor shows the stored one),
+    /// so the anchor balance in its place is a user edit and syncs.
+    fn store_setup(conn: &Connection, id: i64, s: &LoanSetup, editor: bool) -> CoreResult<()> {
         let now = crate::dates::now_ms();
         conn.execute(
             "UPDATE accounts SET name = ?1, name_ms = ?2 WHERE id = ?3",
             params![s.name, now, id],
         )?;
-        // an original amount the user entered syncs like the name (#2164); the
-        // same amount is no edit. The anchor balance in its place is derived:
-        // not stamped, and it never replaces an entered amount (stamp > 0).
+        // an original amount the user entered or cleared in the editor syncs like
+        // the name (#2164); the same amount is no edit. Otherwise the anchor
+        // balance in its place is derived: not stamped, and it never replaces an
+        // entered amount (stamp > 0).
         conn.execute(
             "UPDATE accounts SET initial_balance_cents = ?2,
                     initial_balance_ms = CASE WHEN ?4 THEN max(initial_balance_ms + 1, ?3) ELSE 0 END
@@ -499,7 +503,7 @@ impl Vault {
                 id,
                 s.original_cents.unwrap_or(s.anchor_balance_cents),
                 now,
-                s.original_cents.is_some()
+                s.original_cents.is_some() || editor
             ],
         )?;
         conn.execute(
@@ -537,7 +541,7 @@ pub(crate) fn create_in(conn: &Connection, setup: &LoanSetup) -> CoreResult<i64>
     )?;
     let id = conn.last_insert_rowid();
     crate::user_groups::place_new_account(conn, id)?;
-    Vault::store_setup(conn, id, &s)?;
+    Vault::store_setup(conn, id, &s, false)?;
     Ok(id)
 }
 
@@ -574,7 +578,7 @@ impl Vault {
         let db = self.db()?;
         let tx = db.unchecked_transaction()?;
         require_setup(&tx, account_id)?;
-        Self::store_setup(&tx, account_id, &s)?;
+        Self::store_setup(&tx, account_id, &s, true)?;
         tx.commit()?;
         Ok(())
     }
@@ -597,7 +601,7 @@ impl Vault {
             anchor_balance_cents,
             ..current
         })?;
-        Self::store_setup(&tx, account_id, &s)?;
+        Self::store_setup(&tx, account_id, &s, false)?;
         tx.commit()?;
         Ok(())
     }
