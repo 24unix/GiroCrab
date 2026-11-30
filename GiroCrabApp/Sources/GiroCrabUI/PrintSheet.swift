@@ -190,6 +190,14 @@ struct PrintSheet: View {
     // MARK: Output
 
     private func print() {
+        // The print panel offers "Save as PDF": in privacy mode or with a locked vault the report
+        // (amounts, counterparties, purposes) must not be built at all (CWE-200).
+        guard model.exportAllowed else {
+            #if os(macOS)
+            NSSound.beep()
+            #endif
+            return
+        }
         guard var r = report else { return }
         r.rows = selectedRows
         r.generatedAt = Date()
