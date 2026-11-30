@@ -1097,7 +1097,9 @@ fn account_bank_label(conn: &Connection) -> CoreResult<()> {
 
 /// Step 49 (#2164): edit stamps for the account kind, owner and original loan
 /// amount, so a change on one device reaches the others (the newer edit wins).
-/// Idempotent like the other column steps.
+/// Idempotent like the other column steps. Development builds of this change
+/// numbered it 47, so such a vault never ran [`CATEGORY_SIBLING_LOOKUP`]: run it
+/// here as well (it is idempotent too).
 fn account_kind_owner_stamps(conn: &Connection) -> CoreResult<()> {
     for col in ["kind_ms", "owner_ms", "initial_balance_ms"] {
         if !has_column(conn, "main", "accounts", col)? {
@@ -1106,6 +1108,7 @@ fn account_kind_owner_stamps(conn: &Connection) -> CoreResult<()> {
             ))?;
         }
     }
+    conn.execute_batch(CATEGORY_SIBLING_LOOKUP)?;
     Ok(())
 }
 
@@ -1342,6 +1345,71 @@ mod tests {
             .unwrap();
         assert_eq!(v, SCHEMA_VERSION);
         assert_eq!(SCHEMA_VERSION, 49);
+    }
+
+    /// #2164: step 49 adds the three account stamps at 0 and leaves the category roles of
+    /// step 48 alone; running it again changes nothing.
+    #[test]
+    fn account_stamps_step_adds_columns_at_zero() {
+        let mut conn = schema_at(48);
+        conn.execute_batch(
+            "INSERT INTO categories(id, parent_id, name, role, role_ms)
+             VALUES (1, NULL, 'Eigene', 'neutral', 700);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        for col in ["kind_ms", "owner_ms", "initial_balance_ms"] {
+            assert!(has_column(&conn, "main", "accounts", col).unwrap(), "{col}");
+            let dflt: String = conn
+                .query_row(
+                    "SELECT dflt_value FROM pragma_table_info('accounts') WHERE name = ?1",
+                    [col],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(dflt, "0", "{col}");
+        }
+        let role: (String, i64) = conn
+            .query_row(
+                "SELECT role, role_ms FROM categories WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(role, ("neutral".into(), 700));
+        account_kind_owner_stamps(&conn).unwrap();
+    }
+
+    /// #2164: development builds numbered the account stamps step 47. Their vault sits at
+    /// version 47 without main's step 47, so step 49 drops the unique sibling-name index too.
+    #[test]
+    fn a_vault_of_the_old_step_47_numbering_loses_the_unique_category_index() {
+        let mut conn = schema_at(46);
+        account_kind_owner_stamps_without_lookup(&conn);
+        conn.pragma_update(None, "user_version", 47_i64).unwrap();
+        let index = |conn: &Connection, name: &str| -> bool {
+            conn.query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?1",
+                [name],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+                > 0
+        };
+        assert!(index(&conn, "categories_unique_name"));
+        migrate(&mut conn).unwrap();
+        assert!(!index(&conn, "categories_unique_name"));
+        assert!(index(&conn, "categories_sibling_name"));
+    }
+
+    /// What the old step 47 of the development builds did: only the three columns.
+    fn account_kind_owner_stamps_without_lookup(conn: &Connection) {
+        for col in ["kind_ms", "owner_ms", "initial_balance_ms"] {
+            conn.execute_batch(&format!(
+                "ALTER TABLE accounts ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0;"
+            ))
+            .unwrap();
+        }
     }
 
     /// #931: step 48 adds `categories.role` and `categories.role_ms` and seeds built-in
