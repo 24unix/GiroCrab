@@ -242,6 +242,8 @@ impl Vault {
         // account into the section of its new kind (#575).
         let (group, sym, order) = crate::connectors::group_for(kind);
         let gid = Self::ensure_group(tx, group, sym, order)?;
+        // MoneyMoney twins folded into it, found while the kinds still match
+        let twins = crate::sync_merge::twins::folded_twins_of(tx, account_id)?;
         let n = match stamp {
             None => tx.execute(
                 "UPDATE accounts SET group_id = ?2, kind = ?1,
@@ -256,6 +258,15 @@ impl Vault {
         };
         if n == 0 {
             return Ok(false);
+        }
+        // Without an IBAN a twin matches its bank account by kind and number:
+        // the folded twins take the new kind along, so later edits made on
+        // them on other devices still find the bank account (#2164).
+        for twin in twins {
+            tx.execute(
+                "UPDATE accounts SET kind = ?2 WHERE id = ?1",
+                params![twin, kind.as_str()],
+            )?;
         }
         // a depot's value history counts only while it is one (#578)
         crate::depot_values::rebuild(tx, account_id, None)?;

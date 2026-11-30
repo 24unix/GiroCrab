@@ -279,6 +279,24 @@ fn switched_depot_twin(conn: &Connection, mm: &Ident, banks: &[Ident]) -> CoreRe
     })
 }
 
+/// The MoneyMoney twins folded into the live account `bank` (deleted rows).
+pub(crate) fn folded_twins_of(conn: &Connection, bank: i64) -> CoreResult<Vec<i64>> {
+    let ids: Vec<i64> = conn
+        .prepare(
+            "SELECT id FROM main.accounts
+              WHERE deleted_ms IS NOT NULL AND external_ref LIKE 'moneymoney-db:%'",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut twins = Vec::new();
+    for id in ids {
+        if folded_into(conn, id)? == Some(bank) {
+            twins.push(id);
+        }
+    }
+    Ok(twins)
+}
+
 /// Import: the account a MoneyMoney key found is a folded twin (deleted,
 /// its bank account live). The import then goes to the bank account
 /// instead of reviving the twin.

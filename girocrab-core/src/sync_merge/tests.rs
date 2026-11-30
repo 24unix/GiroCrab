@@ -4956,6 +4956,47 @@ fn kind_and_owner_on_an_already_folded_twin_reach_the_bank_account() {
     );
 }
 
+/// #2164 review: without an IBAN a twin matches its bank account by kind and
+/// number. After the bank account's kind changed, a later edit of the folded
+/// twin from a device that hadn't folded it yet still reaches it.
+#[test]
+fn an_edit_on_a_folded_twin_reaches_the_bank_account_after_a_kind_change() {
+    let dir = temp_dir("twin-kind-twice");
+    let (a, b) = (open(&dir, "a.db"), open(&dir, "b.db"));
+    let ca = comdirect(&a);
+    let cb = comdirect(&b);
+    giro(&a, ca, MM_GIRO, &["mm-1", "mm-2"]);
+    let bank = giro(&a, ca, "API1", &["mm-1", "mm-2", "b1"]);
+    let twin = giro(&b, cb, MM_GIRO, &["mm-1", "mm-2"]);
+    for v in [&a, &b] {
+        exec(v, "UPDATE bank_connections SET created_ms = 1");
+        exec(v, "UPDATE accounts SET created_ms = 1, iban = ''");
+    }
+    drop(a);
+    let a = open(&dir, "a.db");
+    assert_eq!(
+        text(&a, &format!("SELECT iban FROM accounts WHERE id = {bank}")),
+        "",
+        "matched without an IBAN"
+    );
+    // first merge: B's kind reaches the bank account
+    b.set_account_kind(twin, crate::models::AccountKind::Savings)
+        .unwrap();
+    merge(&a, &b);
+    assert_eq!(
+        text(&a, &format!("SELECT kind FROM accounts WHERE id = {bank}")),
+        "savings"
+    );
+    // second merge: a newer owner from B still finds it
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    b.set_account_owner(twin, "Anna".into()).unwrap();
+    merge(&a, &b);
+    assert_eq!(
+        text(&a, &format!("SELECT owner FROM accounts WHERE id = {bank}")),
+        "Anna"
+    );
+}
+
 /// Archive time, stamp and #998 mark of account `id` as `unix:ms:unknown`
 /// (`-` = active).
 fn archive_state(v: &Vault, id: i64) -> String {
