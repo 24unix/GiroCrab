@@ -24,8 +24,10 @@ Einstandskurs pro Stück in EUR; Abgleich zwischen Geräten über `uuid`, die ne
 zuletzt abgerufenen EUR-Kurs je Kürzel in `crypto_prices`. Nach jeder Änderung durch den Nutzer und jedem
 Kursabruf schreibt `crypto::materialize` sie wie ein Abruf in `holdings` (ISIN leer, Kürzel als WKN,
 `direct_crypto = 1`), in den Saldo und in `depot_observations`; ein Kursabruf verzeichnet nur Kürzel mit neuem
-Kurs. Ein Abgleich zwischen Geräten aktualisiert nur `holdings` und Saldo: die Beobachtungen bringt er aus dem
-anderen Tresor mit. Fehlt einem Kürzel der Kurs, entsteht kein Depotwert, und der Wertverlauf schreibt die
+Kurs. Eine gespeicherte Position erhält mindestens den größten `changed_ms` ihres Kürzels im Bestand + 1, damit
+auch eine Löschung mit vorgehender Geräteuhr sie nicht verdeckt. Ein Abgleich zwischen Geräten schreibt die
+Bestände, deren Positionen oder Kurse er geändert hat, wie nach einer Änderung neu (mit Beobachtung); unveränderte
+Bestände bleiben, wie sie sind, und die übrigen Beobachtungen bringt er aus dem anderen Tresor mit. Fehlt einem Kürzel der Kurs, entsteht kein Depotwert, und der Wertverlauf schreibt die
 letzte Summe nicht fort (der Saldoverlauf behält sie, ohne sie als bewertet zu zählen).
 
 ## Tabellen
