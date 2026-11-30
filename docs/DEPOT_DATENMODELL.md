@@ -25,9 +25,11 @@ zuletzt abgerufenen EUR-Kurs je Kürzel in `crypto_prices`. Nach jeder Änderung
 Kursabruf schreibt `crypto::materialize` sie wie ein Abruf in `holdings` (ISIN leer, Kürzel als WKN,
 `direct_crypto = 1`), in den Saldo und in `depot_observations`; ein Kursabruf verzeichnet nur Kürzel mit neuem
 Kurs. Eine gespeicherte Position erhält mindestens den größten `changed_ms` ihres Kürzels im Bestand + 1, damit
-auch eine Löschung mit vorgehender Geräteuhr sie nicht verdeckt. Ein Abgleich zwischen Geräten schreibt die
-Bestände, deren Positionen oder Kurse er geändert hat, wie nach einer Änderung neu (mit Beobachtung); unveränderte
-Bestände bleiben, wie sie sind, und die übrigen Beobachtungen bringt er aus dem anderen Tresor mit. Fehlt einem Kürzel der Kurs, entsteht kein Depotwert, und der Wertverlauf schreibt die
+auch eine Löschung mit vorgehender Geräteuhr sie nicht verdeckt. Beim Abgleich baut `crypto::merge_attached` über
+`materialize` für Depots mit geänderten Positionen oder Kursen `holdings` und Saldo neu auf, ohne eine eigene
+Beobachtung zu erzeugen; bei unveränderten Depots bleiben Bestand und Saldo bestehen. Bereits vorhandene
+Beobachtungen zugeordneter Konten übernimmt `depot_values::merge_attached` aus dem anderen Tresor. Fehlt einem
+Kürzel der Kurs, entsteht kein Depotwert, und der Wertverlauf schreibt die
 letzte Summe nicht fort (der Saldoverlauf behält sie, ohne sie als bewertet zu zählen).
 
 ## Tabellen
