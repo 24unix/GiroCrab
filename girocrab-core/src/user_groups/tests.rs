@@ -2403,6 +2403,53 @@ fn a_loan_amount_cleared_in_the_editor_syncs_a_derived_one_does_not() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// #2164 review: a repaid loan saved without an amount stores 0 in its place;
+/// that is no amount for the editor, so later saves of the loan still work,
+/// and the cleared amount keeps its stamp.
+#[test]
+fn a_repaid_loan_without_an_amount_can_still_be_saved() {
+    let dir = temp_dir("loan-zero-amount");
+    let a = open(&dir, "a.db");
+    let setup = |original: Option<i64>, anchor: i64| crate::loans::LoanSetup {
+        name: "Autokredit".into(),
+        original_cents: original,
+        anchor_date: "2026-01-31".into(),
+        anchor_balance_cents: anchor,
+        interest_rate_ppm: None,
+        match_expr: String::new(),
+    };
+    let loan_amount = |v: &Vault, id: i64| {
+        v.list_manual_loans()
+            .unwrap()
+            .into_iter()
+            .find(|l| l.account_id == id)
+            .unwrap()
+            .setup
+            .original_cents
+    };
+    // created from a booking: no amount, anchor 0
+    let id = a.create_manual_loan(setup(None, 0)).unwrap();
+    assert_eq!(loan_amount(&a, id), None);
+    a.set_loan_anchor(id, "2026-02-28".into(), 0).unwrap();
+    // an entered amount, cleared again on a repaid loan
+    a.update_manual_loan(id, setup(Some(20_000_00), 0)).unwrap();
+    tick();
+    a.update_manual_loan(id, setup(None, 0)).unwrap();
+    let ms: i64 = a
+        .db()
+        .unwrap()
+        .query_row(
+            "SELECT initial_balance_ms FROM accounts WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(ms > 0);
+    assert_eq!(loan_amount(&a, id), None);
+    a.set_loan_anchor(id, "2026-03-31".into(), 0).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// #2164 review: a new Stand alone keeps the original amount and its sync
 /// stamp, so it does not win against a newer amount from another device.
 #[test]

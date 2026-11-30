@@ -286,7 +286,9 @@ fn load_setup(conn: &Connection, account_id: i64) -> CoreResult<Option<LoanSetup
             |r| {
                 Ok(LoanSetup {
                     name: r.get(0)?,
-                    original_cents: r.get::<_, Option<i64>>(1)?.map(i64::abs),
+                    // a repaid loan saved without an amount stores its anchor 0 in
+                    // its place: no amount for the editor (`validate` wants > 0)
+                    original_cents: r.get::<_, Option<i64>>(1)?.map(i64::abs).filter(|c| *c > 0),
                     anchor_date: r.get(2)?,
                     anchor_balance_cents: r.get(3)?,
                     interest_rate_ppm: r.get(4)?,
