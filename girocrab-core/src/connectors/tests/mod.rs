@@ -1839,6 +1839,60 @@ fn a_kind_the_user_picked_is_not_overwritten_by_a_fetch() {
     std::fs::remove_file(path).ok();
 }
 
+/// #2164 (PR review): a card balance the bank does not report is kept by the
+/// kind the account keeps: a credit card the user picked keeps its known
+/// balance although the bank calls it a savings account; an unedited account
+/// the bank calls a savings account takes the reported 0 as before.
+#[test]
+fn a_picked_credit_card_keeps_its_balance_when_the_bank_reports_none() {
+    let (v, path) = demo_vault();
+    let conn = v
+        .add_bank_connection(ConnectorKind::EnableBanking, String::new(), "Bank".into())
+        .unwrap();
+    let fetch = |ext: &str, balance: i64, reported: bool| {
+        store_fetch(
+            &v,
+            ConnectorKind::EnableBanking,
+            conn,
+            FetchResult {
+                accounts: vec![RemoteAccount {
+                    external_ref: ext.into(),
+                    name: ext.into(),
+                    owner: String::new(),
+                    iban: String::new(),
+                    account_number: String::new(),
+                    currency: "EUR".into(),
+                    kind: AccountKind::Savings,
+                    balance_cents: balance,
+                    balance_date: "2026-11-11".into(),
+                }],
+                balances_reported: if reported { vec![ext.into()] } else { vec![] },
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    };
+    let account = |ext: &str| -> (i64, i64) {
+        v.db()
+            .unwrap()
+            .query_row(
+                "SELECT id, balance_cents FROM accounts WHERE external_ref = ?1",
+                [ext],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    fetch("K", -90_000, true);
+    fetch("U", -90_000, true);
+    v.set_account_kind(account("K").0, AccountKind::CreditCard)
+        .unwrap();
+    fetch("K", 0, false);
+    fetch("U", 0, false);
+    assert_eq!(account("K").1, -90_000);
+    assert_eq!(account("U").1, 0);
+    std::fs::remove_file(path).ok();
+}
+
 /// #2164 (PR review): the original loan amount is derived by the kind the
 /// account has after the fetch, not the one the bank reports: a Loan the user
 /// picked gets one, an account the bank calls a loan but the user re-filed does not.

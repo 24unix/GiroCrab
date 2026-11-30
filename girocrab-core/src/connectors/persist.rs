@@ -1305,7 +1305,7 @@ pub(crate) fn store_fetch(
                         let keep = data.balances_unknown.contains(&acc.external_ref)
                             || !data.balances_reported.contains(&acc.external_ref)
                                 && acc.balance_cents == 0
-                                && acc.kind == AccountKind::CreditCard
+                                && kept_kind(&tx, id, acc.kind)? == AccountKind::CreditCard
                                 && tx.query_row(
                                     "SELECT balance_cents FROM accounts WHERE id = ?1",
                                     [id],
@@ -1487,7 +1487,7 @@ pub(crate) fn store_fetch(
                 if stored != 0 {
                     continue;
                 }
-                let is_card = acc.kind == AccountKind::CreditCard
+                let is_card = kept_kind(&tx, id, acc.kind)? == AccountKind::CreditCard
                     || is_amex_name(&acc.name)
                     || is_amex_name(bank_name.as_str());
                 if !is_card {
@@ -3932,6 +3932,21 @@ fn adopt_unlinked(
         }
     }
     Ok(found)
+}
+
+/// The kind a fetched account has after the fetch: the one picked in the app
+/// (`kind_ms > 0`, kept by the fetch, #2164), otherwise the one the bank reports.
+fn kept_kind(
+    conn: &rusqlite::Connection,
+    id: i64,
+    fetched: AccountKind,
+) -> CoreResult<AccountKind> {
+    let picked: Option<String> = conn.query_row(
+        "SELECT CASE WHEN kind_ms > 0 THEN kind END FROM accounts WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    Ok(picked.map_or(fetched, |k| AccountKind::from_str(k.as_str())))
 }
 
 fn is_amex_name(s: &str) -> bool {
