@@ -567,7 +567,8 @@ public final class CloudSyncManager {
         if let error = outcome.error { lastError = error }
         if let merge = outcome.merge {
             autoState.merged(changes: merge.stats.reduce(UInt64(0)) { $0 + $1.changes })
-            lastError = nil
+            // A manual sync that failed while this run was going keeps its message.
+            if manualFailures == failures { lastError = nil }
             let previousStats = lastStats
             record(merge)
             let kept = Self.pollStats(
