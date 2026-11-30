@@ -4997,6 +4997,54 @@ fn an_edit_on_a_folded_twin_reaches_the_bank_account_after_a_kind_change() {
     );
 }
 
+/// #2164 review: a depot „Abrufweg umstellen“ marked matches its bank depot by
+/// the mark and the number with or without the sub-account `00`. After the
+/// kind changed away from a depot, a later edit of the folded depot from a
+/// device that hadn't folded it yet still reaches the bank account.
+#[test]
+fn an_edit_on_a_folded_switched_depot_reaches_the_bank_account_after_a_kind_change() {
+    let dir = temp_dir("twin-switched-kind");
+    let (a, b) = (open(&dir, "a.db"), open(&dir, "b.db"));
+    switched_depot_pair(&a, "102211000");
+    let cb = comdirect(&b);
+    exec(&b, "INSERT INTO account_groups(id, name) VALUES (1, 'G')");
+    b.db()
+        .unwrap()
+        .execute(
+            "INSERT INTO accounts(connection_id, group_id, external_ref, name, account_number, currency, kind)
+             VALUES (?1, 1, 'moneymoney-db:switch:E5AA', 'Depot', '1022110', 'EUR', 'brokerage')",
+            params![cb],
+        )
+        .unwrap();
+    let twin = b.db().unwrap().last_insert_rowid();
+    for v in [&a, &b] {
+        exec(v, "UPDATE bank_connections SET created_ms = 1");
+        exec(v, "UPDATE accounts SET created_ms = 1");
+    }
+    drop(a);
+    let a = open(&dir, "a.db");
+    let bank = n(
+        &a,
+        "SELECT id FROM accounts WHERE external_ref = '102211000-Depot' AND deleted_ms IS NULL",
+    );
+    // first merge: B's kind reaches the bank depot
+    b.set_account_kind(twin, crate::models::AccountKind::Savings)
+        .unwrap();
+    merge(&a, &b);
+    assert_eq!(
+        text(&a, &format!("SELECT kind FROM accounts WHERE id = {bank}")),
+        "savings"
+    );
+    // second merge: a newer owner from B still finds it
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    b.set_account_owner(twin, "Anna".into()).unwrap();
+    merge(&a, &b);
+    assert_eq!(
+        text(&a, &format!("SELECT owner FROM accounts WHERE id = {bank}")),
+        "Anna"
+    );
+}
+
 /// Archive time, stamp and #998 mark of account `id` as `unix:ms:unknown`
 /// (`-` = active).
 fn archive_state(v: &Vault, id: i64) -> String {

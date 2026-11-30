@@ -251,16 +251,22 @@ fn bank_twin(conn: &Connection, mm: &Ident, connection_id: Option<i64>) -> CoreR
 /// REST `1234567`, FinTS `123456700`) and that `twin_score` accepts: most
 /// bookings shared or, for an empty depot, the same name. The name is not
 /// required otherwise; the two ways may name the depot differently.
+///
+/// A depot folded already follows its bank depot's kind
+/// (`Vault::apply_account_kind`, #2164): for such a twin the kinds are
+/// compared, not required to be a depot's. A live account still has to be a
+/// depot (the switch marks every account of the login).
 fn switched_depot_twin(conn: &Connection, mm: &Ident, banks: &[Ident]) -> CoreResult<Option<i64>> {
-    if mm.kind != "brokerage" || !mm.iban.is_empty() || mm.number.is_empty() {
+    if !mm.iban.is_empty() || mm.number.is_empty() {
         return Ok(None);
     }
-    let marked: bool = conn.query_row(
-        "SELECT IFNULL(external_ref LIKE ?2 || '%', 0) FROM main.accounts WHERE id = ?1",
+    let (marked, folded): (bool, bool) = conn.query_row(
+        "SELECT IFNULL(external_ref LIKE ?2 || '%', 0), deleted_ms IS NOT NULL
+           FROM main.accounts WHERE id = ?1",
         params![mm.id, crate::vault::connections::SWITCH_MARK],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    if !marked {
+    if !marked || (mm.kind != "brokerage" && !folded) {
         return Ok(None);
     }
     let mut found = Vec::new();
