@@ -2398,6 +2398,41 @@ fn a_loan_saved_without_an_original_amount_keeps_an_entered_one() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// #2164 review: a new Stand alone keeps the original amount and its sync
+/// stamp, so it does not win against a newer amount from another device.
+#[test]
+fn a_new_loan_anchor_keeps_the_original_amount_and_its_stamp() {
+    let dir = temp_dir("loan-anchor-stamp");
+    let a = open(&dir, "a.db");
+    let id = a
+        .create_manual_loan(crate::loans::LoanSetup {
+            name: "Autokredit".into(),
+            original_cents: Some(20_000_00),
+            anchor_date: "2026-01-31".into(),
+            anchor_balance_cents: 18_000_00,
+            interest_rate_ppm: None,
+            match_expr: String::new(),
+        })
+        .unwrap();
+    let stamp = |v: &Vault| -> (Option<i64>, i64) {
+        v.db()
+            .unwrap()
+            .query_row(
+                "SELECT initial_balance_cents, initial_balance_ms FROM accounts WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    let before = stamp(&a);
+    assert_eq!(before.0, Some(20_000_00));
+    tick();
+    a.set_loan_anchor(id, "2026-10-31".into(), 15_000_00)
+        .unwrap();
+    assert_eq!(stamp(&a), before);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// #2164 review: an edit from a device that has not seen a deletion yet does
 /// not land on the local tombstone (and is no change to reload for).
 #[test]

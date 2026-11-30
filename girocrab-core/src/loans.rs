@@ -579,7 +579,10 @@ impl Vault {
         Ok(())
     }
 
-    /// Sets a new Stand (e.g. from the lender's annual statement).
+    /// Sets a new Stand (e.g. from the lender's annual statement). Reads the
+    /// setup and stores the new one in one transaction under the same guard, so
+    /// an edit in between cannot be written back with a stale original amount
+    /// (which would get a new sync stamp and win on the other devices, #2164).
     pub fn set_loan_anchor(
         &self,
         account_id: i64,
@@ -587,16 +590,16 @@ impl Vault {
         anchor_balance_cents: i64,
     ) -> Result<(), CoreError> {
         let db = self.db()?;
-        let current = require_setup(&db, account_id)?;
-        drop(db);
-        self.update_manual_loan(
-            account_id,
-            LoanSetup {
-                anchor_date,
-                anchor_balance_cents,
-                ..current
-            },
-        )
+        let tx = db.unchecked_transaction()?;
+        let current = require_setup(&tx, account_id)?;
+        let s = validate(&LoanSetup {
+            anchor_date,
+            anchor_balance_cents,
+            ..current
+        })?;
+        Self::store_setup(&tx, account_id, &s)?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// What `setup` would show, for the editor's live preview. With
