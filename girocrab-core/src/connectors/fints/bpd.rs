@@ -208,6 +208,27 @@ impl FinTsConnector {
         })
     }
 
+    /// The SEPA descriptor for `code` as the bank spells it (#1419). Banks that list
+    /// `sepade.pain.001.001.09.xsd` in HISPAS (comdirect) refuse the `urn:` form of
+    /// the same schema ("Sepa-Format nicht mehr gültig"); banks that list the
+    /// `urn:` form, or nothing, get `urn` unchanged.
+    pub(super) fn bank_descriptor(&self, code: &str, urn: &str) -> String {
+        let schema = urn.rsplit(':').next().unwrap_or(urn);
+        let Some(list) = self.st.pain_formats.get(code) else {
+            return urn.to_string();
+        };
+        if list.iter().any(|f| f == urn) {
+            return urn.to_string();
+        }
+        match list
+            .iter()
+            .find(|f| f.strip_prefix("sepade.") == Some(schema))
+        {
+            Some(f) => format!("{f}.xsd"),
+            None => urn.to_string(),
+        }
+    }
+
     pub(super) fn bank_supports(&self, tx: &str) -> bool {
         self.negotiated(tx).is_some()
     }

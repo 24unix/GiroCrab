@@ -571,7 +571,8 @@ impl FinTsConnector {
                 seg.raw("")
             };
         }
-        seg = seg.de(&[order.descriptor]).binary(order.xml.as_bytes());
+        let descriptor = self.bank_descriptor(order.seg_id, order.descriptor);
+        seg = seg.de(&[&descriptor]).binary(order.xml.as_bytes());
         if let Some(tail) = &order.standing {
             seg = tail.append(seg);
         }

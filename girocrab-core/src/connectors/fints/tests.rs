@@ -1986,6 +1986,53 @@ fn hispas_advertises_pain_001_09_for_hkccs() {
     assert_eq!(c.pain_version("HKCCS"), Some(super::sepa::PainVersion::V09));
 }
 
+#[test]
+fn the_order_carries_the_descriptor_as_the_bank_spells_it() {
+    // #1419 (comdirect): HISPAS lists `sepade.pain.001.001.09.xsd`; the `urn:` form of
+    // the same schema is refused with "Sepa-Format nicht mehr gültig".
+    let mut c = FinTsConnector::new("20041133");
+    c.learn_bpd(&reply(
+        b"HICCSS:10:1:3+1+1+0'HISPAS:11:1:3+1+1+0+J:N:N:sepade.pain.001.001.09.xsd:urn?:iso?:std?:iso?:20022?:tech?:xsd?:pain.008.001.08'",
+    ));
+    assert_eq!(
+        c.bank_descriptor("HKCCS", sepa::PAIN_09_DESCRIPTOR),
+        "sepade.pain.001.001.09.xsd"
+    );
+    // listed in `urn:` form: unchanged
+    assert_eq!(
+        c.bank_descriptor("HKDSE", "urn:iso:std:iso:20022:tech:xsd:pain.008.001.08"),
+        "urn:iso:std:iso:20022:tech:xsd:pain.008.001.08"
+    );
+    // a schema the bank does not list, or an order without a list: unchanged
+    assert_eq!(
+        c.bank_descriptor("HKCCS", sepa::PAIN_DESCRIPTOR),
+        sepa::PAIN_DESCRIPTOR
+    );
+    assert_eq!(
+        c.bank_descriptor("HKIPZ", sepa::PAIN_09_DESCRIPTOR),
+        sepa::PAIN_09_DESCRIPTOR
+    );
+
+    // and that is what the HKCCS segment sends
+    order_for(&mut c);
+    c.order.as_mut().unwrap().descriptor = sepa::PAIN_09_DESCRIPTOR;
+    let text = String::from_utf8_lossy(&c.order_payload(Vop::None).unwrap().concat()).to_string();
+    assert!(text.contains("+sepade.pain.001.001.09.xsd+@"), "{text}");
+    assert!(!text.contains("xsd?:pain.001"), "{text}");
+}
+
+#[test]
+fn banks_listing_the_urn_form_keep_it() {
+    let mut c = FinTsConnector::new("12030000");
+    c.learn_bpd(&reply(
+        b"HICCSS:10:1:3+1+1+0+urn?:iso?:std?:iso?:20022?:tech?:xsd?:pain.001.001.09'",
+    ));
+    assert_eq!(
+        c.bank_descriptor("HKCCS", sepa::PAIN_09_DESCRIPTOR),
+        sepa::PAIN_09_DESCRIPTOR
+    );
+}
+
 #[tokio::test]
 async fn a_rejected_account_list_is_no_warning_when_the_upd_lists_the_accounts() {
     // #1083 (flatex): HKSPA is answered with 9380 on every sync; the UPD lists
