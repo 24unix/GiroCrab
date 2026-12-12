@@ -1869,6 +1869,8 @@ pub(crate) fn store_fetch(
         // every booking this fetch inserted or adopted from an import (settles planned
         // payments, #1881)
         let mut inserted_ids = HashSet::new();
+        // FinTS holds this fetch stored for the first time (#3056)
+        let mut new_holds: Vec<NewHold> = Vec::new();
         let mut changed_document_ids = HashSet::new();
         let mut imported = 0u32;
         let mut skipped_archived = 0u32;
@@ -2016,6 +2018,14 @@ pub(crate) fn store_fetch(
                                 new_booking_ids.insert(new_id);
                             }
                             inserted_ids.insert(new_id);
+                            if t.external_id.starts_with(super::fints::camt::HOLD_PREFIX) {
+                                new_holds.push(NewHold {
+                                    account_id: *acc_id,
+                                    cents: t.amount_cents,
+                                    iban: t.counterparty_iban.clone(),
+                                    e2e: t.end_to_end_id.clone(),
+                                });
+                            }
                             imported += 1;
                             if t.checked {
                                 tx.prepare_cached(
@@ -2123,6 +2133,8 @@ pub(crate) fn store_fetch(
                       AND r.booking_date >= transactions.booking_date))",
             params![crate::dates::now_ms(), managed_hold_like, fints_hold_like],
         )?;
+        // the bank's FinTS hold for an order replaces its optimistic booking (#3056)
+        settle_by_new_holds(&tx, new_holds)?;
         // Entries the connector recognised as no real movement (stored by an older version).
         for (account_ref, external_id) in &data.withdrawn {
             let Some(acc_id) = account_ids.get(account_ref) else {
@@ -4023,6 +4035,66 @@ impl Vault {
         }
         Ok((connection_id, iban, owner, key_str, kind, demo))
     }
+}
+
+/// A FinTS hold a fetch stored for the first time.
+struct NewHold {
+    account_id: i64,
+    cents: i64,
+    iban: String,
+    e2e: String,
+}
+
+/// The optimistic transfer bookings that a FinTS hold of this fetch stands for
+/// (#3056): the bank reports a sent transfer as a hold before it books it. Only a hold
+/// first stored by this fetch counts, and each one replaces at most one booking, so a
+/// hold that stays listed for days cannot take a later order of the same amount.
+/// A hold with an end-to-end id replaces the order with that id (also one of unclear
+/// status: the hold proves the bank has it), or nothing when the id is none of ours;
+/// a hold without one replaces the oldest order with the same amount and recipient
+/// IBAN, never one of unclear status. Holds with an id go first, so one without
+/// cannot take their order. Batches wait for the bank's booking.
+fn settle_by_new_holds(tx: &rusqlite::Connection, holds: Vec<NewHold>) -> CoreResult<()> {
+    if holds.is_empty() {
+        return Ok(());
+    }
+    let unclear = format!("%{}%", super::transfer_session::UNCLEAR_STATUS);
+    let mut by_iban = tx.prepare_cached(
+        "SELECT id FROM transactions
+          WHERE account_id = ?1 AND deleted_ms IS NULL AND amount_cents = ?2
+            AND counterparty_iban = ?3
+            AND external_id LIKE 'pending-%' AND external_id NOT LIKE 'pending-hold-%'
+            AND booking_text NOT LIKE 'Sammelüberweisung%' AND booking_text NOT LIKE ?4
+          ORDER BY imported_unix, id LIMIT 1",
+    )?;
+    let mut by_id = tx.prepare_cached(
+        "SELECT id FROM transactions
+          WHERE account_id = ?1 AND deleted_ms IS NULL AND external_id = ?2
+            AND booking_text NOT LIKE 'Sammelüberweisung%'",
+    )?;
+    let (named, unnamed): (Vec<_>, Vec<_>) = holds.into_iter().partition(|h| !h.e2e.is_empty());
+    for h in named.into_iter().chain(unnamed) {
+        let row: Option<i64> = if h.e2e.is_empty() {
+            if h.iban.is_empty() {
+                continue;
+            }
+            by_iban
+                .query_row(params![h.account_id, h.cents, h.iban, unclear], |r| {
+                    r.get(0)
+                })
+                .optional()?
+        } else {
+            by_id
+                .query_row(params![h.account_id, format!("pending-{}", h.e2e)], |r| {
+                    r.get(0)
+                })
+                .optional()?
+        };
+        if let Some(row) = row {
+            crate::sync_merge::soft_delete_booking(tx, row)?;
+        }
+    }
+    Ok(())
 }
 
 impl Vault {
