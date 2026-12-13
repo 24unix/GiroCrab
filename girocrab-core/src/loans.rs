@@ -402,6 +402,39 @@ pub(crate) fn manual_loan_balance_on(
     Ok(Some(Some((-st.remaining_cents, st.as_of_date))))
 }
 
+/// Anchor date of a manual loan, `None` if `account_id` is no manual loan (#3016).
+pub(crate) fn manual_loan_anchor(conn: &Connection, account_id: i64) -> CoreResult<Option<String>> {
+    if !has_table(conn, "main", "loan_terms")? {
+        return Ok(None);
+    }
+    Ok(load_setup(conn, account_id)?.map(|s| s.anchor_date))
+}
+
+/// End-of-day balances of a manual loan on `dates` (`YYYY-MM-DD`, #3016), as
+/// [`manual_loan_balance_on`] computes them but with its rates loaded once: the anchor
+/// value before the anchor day; empty if `account_id` is no manual loan.
+pub(crate) fn manual_loan_balances(
+    conn: &Connection,
+    account_id: i64,
+    dates: &[String],
+) -> CoreResult<Vec<i64>> {
+    if !has_table(conn, "main", "loan_terms")? {
+        return Ok(Vec::new());
+    }
+    let Some(setup) = load_setup(conn, account_id)? else {
+        return Ok(Vec::new());
+    };
+    // ordered by booking date: the rates up to a day are a prefix
+    let bookings = linked_bookings(conn, account_id)?;
+    Ok(dates
+        .iter()
+        .map(|day| {
+            let n = bookings.partition_point(|(d, _)| d.as_str() <= day.as_str());
+            -compute_status(&setup, &bookings[..n]).remaining_cents
+        })
+        .collect())
+}
+
 /// A manual loan whose kind the user changed (e.g. to cash) is an ordinary
 /// account afterwards: its terms stay (for a change back), but it neither
 /// links bookings nor gets its balance from them.

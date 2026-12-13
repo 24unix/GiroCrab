@@ -910,17 +910,43 @@ impl Vault {
             })
             .collect();
         let ids: Vec<i64> = chosen.iter().map(|a| a.id).collect();
+        // Manual loans (#3016) have no bookings of their own (their rates stay bookings of the
+        // paying account): their course comes from the anchor and the linked rates, not from a
+        // walk back from today's balance.
+        let manual_loans: Vec<(i64, String)> = {
+            let db = self.db()?;
+            let mut loans = Vec::new();
+            for a in chosen.iter().filter(|a| a.kind == AccountKind::Loan) {
+                if let Some(anchor) = crate::loans::manual_loan_anchor(&db, a.id)? {
+                    loans.push((a.id, anchor));
+                }
+            }
+            loans
+        };
+        // The first day a manual loan is known (its anchor): the coverage of other accounts must
+        // not cut its course off.
+        let loan_known_from: Option<String> = manual_loans.iter().map(|l| l.1.clone()).min();
         let today = crate::dates::today();
         let days = if days == 0 {
             let db = self.db()?;
             let mut oldest: Option<String> = None;
             for id in &ids {
-                let first: Option<String> = db.query_row(
+                let booked: Option<String> = db.query_row(
                     "SELECT MIN(booking_date) FROM transactions
                       WHERE account_id = ?1 AND deleted_ms IS NULL",
                     params![id],
                     |r| r.get(0),
                 )?;
+                // A manual loan may keep own bookings after a kind change round trip: its course
+                // still starts at the anchor when that is earlier.
+                let anchor = manual_loans
+                    .iter()
+                    .find(|l| l.0 == *id)
+                    .map(|l| l.1.clone());
+                let first = match (booked, anchor) {
+                    (Some(b), Some(a)) => Some(b.min(a)),
+                    (b, a) => b.or(a),
+                };
                 oldest = match (oldest, first) {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (a, b) => a.or(b),
@@ -975,6 +1001,7 @@ impl Vault {
                 !crypto.contains(id)
                     && !tangible.contains(id)
                     && !bookless.contains(id)
+                    && manual_loans.iter().all(|l| l.0 != *id)
                     && depot_series
                         .as_ref()
                         .is_none_or(|s| s.firsts.iter().all(|f| f.0 != *id))
@@ -1046,6 +1073,38 @@ impl Vault {
             day = prev;
         }
         out.reverse();
+        // Manual loans (#3016): each day's remaining debt from the anchor and the rates linked
+        // up to that day; in aggregates only up to the day before their archive day. A chart of
+        // manual loans alone starts on the first anchor day (no value is known before it).
+        if !manual_loans.is_empty() {
+            let db = self.db()?;
+            let dates: Vec<String> = out.iter().map(|p| p.date.clone()).collect();
+            for a in chosen
+                .iter()
+                .filter(|a| manual_loans.iter().any(|l| l.0 == a.id))
+            {
+                let last = if apply_archive_cutoff {
+                    crate::dates::archive_last_day(a.archived_unix, today).map(crate::dates::iso)
+                } else {
+                    None
+                };
+                let values = crate::loans::manual_loan_balances(&db, a.id, &dates)?;
+                for (p, v) in out.iter_mut().zip(values) {
+                    if last.as_deref().is_none_or(|l| p.date.as_str() <= l) {
+                        p.balance_cents += v;
+                    }
+                }
+            }
+            if let Some(first) = manual_loans.iter().map(|l| l.1.as_str()).min()
+                && active_book.is_empty()
+                && cutoff_book.is_empty()
+                && depot_series.is_none()
+                && crypto.is_empty()
+                && valuation.is_none()
+            {
+                out.retain(|p| p.date.as_str() >= first);
+            }
+        }
         // Archived accounts (#2781) run from the day before their archive day back: their balance
         // today is worked out as for the others, only the bookings up to today after their last
         // day are taken off to get the balance on that day.
@@ -1111,6 +1170,11 @@ impl Vault {
             };
             known_from = Some(known_from.map_or(opening, |k| k.min(opening)));
         }
+        // A manual loan is known from its anchor on (#3016): a later opening date of another
+        // account must not cut its course off.
+        if let Some(anchor) = loan_known_from.as_deref() {
+            known_from = known_from.map(|k| k.min(anchor));
+        }
         if let Some(first) = known_from
             && depot_series.is_none()
             && crypto.is_empty()
@@ -1147,6 +1211,14 @@ impl Vault {
                 }
             }
             if active_book.is_empty() && cutoff_book.is_empty() && valuation.is_none() {
+                // a manual loan's course from its anchor on is real history too (#3016)
+                if let Some(anchor) = loan_known_from.as_deref() {
+                    let loan_first = out
+                        .iter()
+                        .position(|p| p.date.as_str() >= anchor)
+                        .unwrap_or(out.len());
+                    first_known = first_known.min(loan_first);
+                }
                 out.drain(..first_known);
             }
         }
