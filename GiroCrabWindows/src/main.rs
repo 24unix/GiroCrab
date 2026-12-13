@@ -3,12 +3,12 @@
 //! bookings of the selected account and bank sync (FinTS PIN/TAN dialog, PSD2 browser redirect).
 
 mod amount_filter;
-#[cfg(test)]
-mod test_tmp;
 mod analytics;
 mod announcements;
 mod assets_loans;
 mod assets_loans_ui;
+#[cfg(test)]
+mod test_tmp;
 // Only the text builder so far; the „Problem melden“ dialog wires it in #384 part 2.
 #[allow(dead_code)]
 mod bug_report;
@@ -3936,8 +3936,7 @@ mod tests {
 
     #[test]
     fn commit_load_takes_filter_and_drops_marks_of_hidden_rows() {
-        let path =
-            crate::test_tmp::path("commit.sqlite");
+        let path = crate::test_tmp::path("commit.sqlite");
         let vault = Vault::open(path.display().to_string(), vec![7; 32]).unwrap();
         vault.seed_demo_data().unwrap();
         let none = amount_filter::AmountFilter::default();

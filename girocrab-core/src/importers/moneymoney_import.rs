@@ -1665,6 +1665,35 @@ fn statement_account(text: &str) -> Option<(String, String)> {
             .unwrap_or_default();
         return validate_iban(&i).then_some((i, c));
     }
+    // CSV mit Kopfblock (z. B. ING): Zeile `IBAN;DE89 …` vor der Kopfzeile.
+    // Ganze CSV-Datensätze (ein mehrzeiliges Feld in Anführungszeichen bleibt
+    // ein Feld) und nur bis zur Kopfzeile der Buchungen: eine IBAN in einem
+    // Verwendungszweck ist nie das eigene Konto.
+    let csv: Vec<String> = [';', ',', '\t']
+        .iter()
+        .map(|&d| {
+            super::portal_import::split_csv(text, d)
+                .into_iter()
+                .take_while(|r| {
+                    !r.iter().any(|c| {
+                        let c = c.trim();
+                        c.eq_ignore_ascii_case("Betrag") || c.eq_ignore_ascii_case("Amount")
+                    })
+                })
+                .filter_map(|r| {
+                    let mut cells = r.iter().map(|c| c.trim());
+                    (cells.next()? == "IBAN").then(|| normalize_iban(cells.next().unwrap_or("")))
+                })
+                .collect::<Vec<String>>()
+        })
+        .find(|v| !v.is_empty())
+        .unwrap_or_default();
+    if let Some(first) = csv.first() {
+        if csv.iter().any(|i| i != first) {
+            return None;
+        }
+        return validate_iban(first).then(|| (first.clone(), String::new()));
+    }
     let mut it = FIELD_25.captures_iter(text);
     let first = normalize_iban(it.next()?.get(1)?.as_str().trim());
     if it.any(|c| normalize_iban(c[1].trim()) != first) {
@@ -3291,6 +3320,42 @@ Kartenzahlung;01.01.2030;;-5,00;Bäcker;;;Brötchen;Kartenzahlung;123456;Pocket;
         assert_eq!((r[0].amount_cents, r[0].note.as_str()), (-123_456, "hi"));
         let tab = "Buchungstag\tBetrag\tName\n03.02.2023\t-5,00\tX\n";
         assert_eq!(parse_export(tab.as_bytes()).unwrap()[0].amount_cents, -500);
+    }
+
+    #[test]
+    fn statement_account_from_csv_preamble() {
+        let one = "Umsatzanzeige;Datei erstellt am: 11.12.2026\n\
+            IBAN;DE89 3704 0044 0532 0130 00\n\
+            Kontoname;Girokonto\n\
+            \n\
+            Buchung;Betrag\n\
+            10.12.2026;-1,00\n";
+        assert_eq!(
+            statement_account(one),
+            Some(("DE89370400440532013000".to_string(), String::new()))
+        );
+        // zwei verschiedene IBANs im Kopf: keine Vorauswahl
+        let two =
+            "IBAN;DE89 3704 0044 0532 0130 00\nIBAN;GB82 WEST 1234 5698 7654 32\nBuchung;Betrag\n";
+        assert_eq!(statement_account(two), None);
+        // falsche Prüfziffer: keine Vorauswahl
+        let bad = "IBAN;DE89 3704 0044 0532 0130 01\nBuchung;Betrag\n";
+        assert_eq!(statement_account(bad), None);
+        // CSV ohne IBAN im Kopf
+        assert_eq!(
+            statement_account("Buchung;Betrag\n10.12.2026;-1,00\n"),
+            None
+        );
+        // IBAN-Zeile in einem mehrzeiligen Verwendungszweck: keine Vorauswahl
+        let purpose = "Datum;Betrag;Verwendungszweck\n\
+            10.12.2026;-1,00;\"Rechnung\nIBAN;DE89370400440532013000\n\"\n";
+        assert_eq!(statement_account(purpose), None);
+        // auch im Kopfblock zählt ein Feld in Anführungszeichen als ein Feld
+        let quoted = "Hinweis;\"Text\nIBAN;DE89370400440532013000\"\nBuchung;Betrag\n";
+        assert_eq!(statement_account(quoted), None);
+        // nach der Kopfzeile der Buchungen wird nicht mehr gesucht
+        let after = "Buchung;Betrag\nIBAN;DE89370400440532013000\n";
+        assert_eq!(statement_account(after), None);
     }
 
     #[test]
