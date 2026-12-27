@@ -291,9 +291,7 @@ final class BookingDensityTests: XCTestCase {
     }
 
     func testCompactBalanceFallbackLeavesTheBookedAmountVisible() throws {
-        let domain = testDefaultsSuite("CompactBookingBalance")
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
-        defer { defaults.removePersistentDomain(forName: domain) }
+        let defaults = InMemoryDefaults() // a suite on disk lost writes on CI runners
         defaults.set(BookingDensity.compact.rawValue, forKey: BookingDensity.defaultsKey)
         let model = AppModel(options: LaunchOptions(arguments: ["--demo-seed"], environment: [:]))
         var booking = try XCTUnwrap(model.bookings.first { !$0.isPending && $0.splitCount == 0 })
@@ -444,9 +442,7 @@ final class BookingDensityTests: XCTestCase {
     /// Exercises real SwiftUI layout with narrow widths, long text and large type.
     /// Optional local QA images contain only the fictional fixture below.
     func testNarrowRowsGrowForDetailsAndLargeText() throws {
-        let domain = testDefaultsSuite("BookingDensityRendering")
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
-        defer { defaults.removePersistentDomain(forName: domain) }
+        let defaults = InMemoryDefaults() // a suite on disk lost writes on CI runners
         let model = AppModel(options: LaunchOptions(arguments: ["--demo-seed"], environment: [:]))
         var booking = try XCTUnwrap(model.bookings.first { !$0.isPending && $0.splitCount == 0 })
         model.selectedBookingID = nil
