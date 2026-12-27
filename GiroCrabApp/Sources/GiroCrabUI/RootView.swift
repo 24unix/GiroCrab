@@ -344,7 +344,7 @@ struct LockView: View {
     /// Keychain prompt the user hasn't noticed (behind the window, other screen).
     @State private var waitingLong = false
     /// The automatic unlock waits until Touch ID / Face ID is usable again (#3729).
-    @State var biometryLockedOut = false
+    @State private var biometryLockedOut = false
 
     private var lockoutHint: LocalizedStringKey {
         let name = VaultKeyManager.shared.biometryName
