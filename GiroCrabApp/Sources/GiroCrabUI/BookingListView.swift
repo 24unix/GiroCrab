@@ -1009,10 +1009,6 @@ struct BookingRow: View {
     /// Amazon orders: drill-down of all items (and the refunded order's items)
     /// below the row; collapsed rows keep the uniform list height.
     @State private var amazonExpanded = false
-    #if os(macOS)
-    /// Whether the expanded row is really in the viewport (the keyboard scroll re-aims until it is, #3490).
-    @State private var expandedInView = false
-    #endif
     @Environment(\.hiddenCategoryChipAccounts) private var hiddenCategoryChipAccounts
     @Environment(\.showsCategoryChips) private var showsCategoryChips
 
@@ -1733,23 +1729,20 @@ struct BookingRow: View {
         .background {
             if density == .compact && showsDetails {
                 GeometryReader { row in
-                    let height = row.bounds(of: .scrollView)?.height ?? .infinity
+                    let viewport = row.bounds(of: .scrollView) // in the row's coordinates
+                    let height = viewport?.height ?? .infinity
+                    let inView = viewport.map { min($0.maxY, row.size.height) - max($0.minY, 0) } ?? 0
                     Color.clear.preference(
                         key: ExpandedBookingReport.self,
                         value: ExpandedBookingReport(oversized: row.size.height > height ? booking.id : nil,
-                                                     visible: expandedInView ? booking.id : nil))
+                                                     visible: inView > min(row.size.height, height) / 10 ? booking.id : nil))
                 }
             }
         }
-        // Remembered for every row: a row becomes visible before it is selected and expanded.
-        .onScrollVisibilityChange(threshold: 0.1) { expandedInView = $0 }
         #endif
         // the row is reused for another booking (positional identity, `StreamItem`)
         .onChange(of: booking.id) {
             amazonExpanded = false
-            #if os(macOS)
-            expandedInView = false
-            #endif
         }
     }
 
@@ -2033,9 +2026,9 @@ private struct RowSelectionTraits: ViewModifier {
 }
 
 #if os(macOS)
-/// What the expanded row of the compact stream reports (only it does; scrolling alone never changes this):
-/// whether it is taller than the viewport, and whether at least a tenth of it is in view. A row that is
-/// not built reports nothing.
+/// What the expanded row of the compact stream reports (only it does): whether it is taller than the
+/// viewport, and whether a tenth of it (of the viewport, if the row is taller) is in view. Scrolling changes
+/// this only where the row enters or leaves the view. A row that is not built reports nothing.
 private struct ExpandedBookingReport: PreferenceKey, Equatable {
     var oversized: Booking.ID?
     var visible: Booking.ID?
@@ -2123,18 +2116,14 @@ private struct SelectionScroller: View {
         let userScroll = UserScrollWatch(streamScrollView.view)
         #endif
         Task { @MainActor in
-            for delay in [150, 100, 100, 100, 100] {
+            for (attempt, delay) in [150, 100, 100, 100, 100].enumerated() {
                 try? await Task.sleep(for: .milliseconds(delay))
                 guard model.selectedBookingID == id else { return }
                 #if os(macOS)
                 if userScroll.hasScrolled { return } // aiming on would pull the list back
                 if density == .compact, liveVisible == id { return }
-                let retryAnchor = density == .compact ? UnitPoint.top
-                    : anchor
-                #else
-                let retryAnchor = anchor
                 #endif
-                proxy.scrollTo(slot, anchor: retryAnchor)
+                proxy.scrollTo(slot, anchor: SelectionScrollAnchor.retryAnchor(density: density, first: anchor, attempt: attempt))
             }
         }
     }
@@ -2173,6 +2162,18 @@ enum SelectionScrollAnchor {
         density == .compact && byKeyboard && exceedsViewport ? .top : nil
         #else
         density != .standard && byKeyboard ? .top : nil
+        #endif
+    }
+
+    /// Where a keyboard move aims again. With the old row heights after a resize, the target can count as
+    /// being at the top already, and aiming there moves nothing (#4026): every second try aims at the
+    /// bottom, so the list moves and measures the row.
+    static func retryAnchor(density: BookingDensity, first: UnitPoint?, attempt: Int) -> UnitPoint? {
+        #if os(macOS)
+        guard density == .compact else { return first }
+        return attempt.isMultiple(of: 2) ? .top : .bottom
+        #else
+        return first
         #endif
     }
 }
