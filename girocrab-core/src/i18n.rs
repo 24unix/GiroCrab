@@ -656,6 +656,27 @@ fn english(de: &str) -> Option<&'static str> {
         "Mitarbeiteraktien und Programme mit verfügbaren und gesperrten Beständen. Anmeldung im Browserfenster mit EquateAccess oder SMS. Inoffizielle Portal-Schnittstelle; Änderungen und Einschränkungen durch Nutzungsbedingungen sind möglich. PDF-Dokumente lassen sich optional laden; sie liegen unter „Belege & Postbox“ und werden nicht automatisch Umsätzen oder Aktivitäten zugeordnet." => {
             "Employee share plans with available and restricted holdings. Sign in in the browser window with EquateAccess or SMS. Unofficial portal interface; subject to change and restrictions under the terms of use. PDF documents can optionally be loaded; they are kept under “Documents & Postbox” and are not assigned to bookings or activities automatically."
         }
+        "Bezeichnung (nur Anzeige)" => "Label (display only)",
+        "Der DAB-Abruf ist in dieser Version nicht verfügbar." => {
+            "DAB sync is not available in this version."
+        }
+        "DAB: Konto oder Depot übersprungen." => "DAB: Account or portfolio skipped.",
+        "DAB Tradingcenter (macOS). Beim optionalen Schnellabruf werden Zugangsnummer und Identifier im lokalen macOS-Schlüsselbund gespeichert." => {
+            "DAB Tradingcenter (macOS). Optional quick sync stores the access number and identifier in the local macOS Keychain."
+        }
+        "DAB: Konto, Datum oder Beträge nicht eindeutig. Bitte die vollständige aktuelle Übersicht öffnen." => {
+            "DAB: Ambiguous account, date or amounts. Open the complete current overview."
+        }
+        "DAB: Mehrere bestehende Konten passen zum abgerufenen Konto. Bitte klären Sie die Zuordnung vor einem erneuten Abruf." => {
+            "DAB: Several existing accounts match the fetched account. Resolve the matching ambiguity before trying again."
+        }
+        "Bitte bei DAB im Browserfenster anmelden und die Daten abrufen." => {
+            "Please sign in to DAB in the browser window and fetch the data."
+        }
+        "Bitte bei DAB im Browserfenster abrufen." => {
+            "Please fetch data in the DAB browser window."
+        }
+
         "quirion: Unvollständige oder ungültige Portalantwort. Es wurden keine Daten übernommen." => {
             "quirion: Incomplete or invalid portal response. No data was imported."
         }
@@ -3023,6 +3044,12 @@ fn english(de: &str) -> Option<&'static str> {
         }
         "Enable Banking Application-ID" => "Enable Banking application ID",
         "Bank oder Ländercode ungültig." => "Invalid bank or country code.",
+        "Ein aktives DAB-Konto mit derselben Kontonummer und Währung ist bereits vorhanden." => {
+            "An active DAB account with the same account number and currency already exists."
+        }
+        "DAB: Die Kontenauswahl hat sich geändert. Bitte schließen und erneut öffnen." => {
+            "DAB: The account selection has changed. Close it and open it again."
+        }
         "Diese Bezeichnung wird für diese Bank bereits verwendet. Bitte eine andere Bezeichnung eingeben." => {
             "This label is already used for this bank. Please enter a different label."
         }
